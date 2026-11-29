@@ -2774,6 +2774,7 @@ export async function simulateLaneRequestInWorker(simOptions = {}) {
   tablesScope: explicitTablesScope = null,
   limits: rawLimits = null,
   laneId = 'lane',
+  title = '',
   laneData = null,
   importLaneFn = null,
   console: hostConsole = null,
@@ -2909,7 +2910,44 @@ export async function simulateLaneRequestInWorker(simOptions = {}) {
      return
     }
     if (rawMsg.type === 'simulate-complete') {
-     finish(rawMsg.response, false)
+     const resp = rawMsg.response
+     if (resp && typeof resp === 'object' && resp._viewRender && typeof resp._viewRender === 'object') {
+      const vr = resp._viewRender
+      const cleanResp = { ...resp }
+      delete cleanResp._viewRender
+      loadInlineFieldModuleSource()
+       .then(fieldModuleSource => {
+        if (settled) {
+         return
+        }
+        const reqMethod = String((req && req.method) || 'GET').toUpperCase()
+        const html = buildStandaloneViewHtml({
+         packets: Array.isArray(vr.packets) ? vr.packets : [],
+         title: vr.title || title || 'Civil Command',
+         fieldModuleSource,
+         laneId: String(laneId || 'lane'),
+        })
+        cleanResp.bodyText = reqMethod === 'HEAD' ? '' : html
+        cleanResp.bodyValue = reqMethod === 'HEAD' ? '' : html
+        cleanResp.isJson = false
+        finish(cleanResp, false)
+       })
+       .catch(err => {
+        if (settled) {
+         return
+        }
+        const msg = err instanceof Error ? err.message : String(err)
+        finish({
+         ...cleanResp,
+         status: 500,
+         headers: { ...(cleanResp.headers || {}), 'Content-Type': 'application/json; charset=utf-8' },
+         bodyText: JSON.stringify({ error: hasSecrets ? redactSecretText(msg, secretValues) : msg }),
+         isJson: true,
+        }, false)
+       })
+      return
+     }
+     finish(resp, false)
      return
     }
     if (rawMsg.type === 'run-error') {
@@ -2944,6 +2982,7 @@ export async function simulateLaneRequestInWorker(simOptions = {}) {
    type: 'simulate-http',
    runId,
    laneId: String(laneId || 'lane'),
+   title: typeof title === 'string' ? title : '',
    lines: cleanLines,
    inputs: cleanInputs,
    inputsEnv: isPlainRecord(rawInputsEnv) ? cloneSafeJson(rawInputsEnv) : null,
@@ -2963,7 +3002,7 @@ export async function simulateLaneRequestInWorker(simOptions = {}) {
 
 let cachedInlineFieldSourcePromise = null
 
-async function loadInlineFieldModuleSource() {
+export async function loadInlineFieldModuleSource() {
  if (!cachedInlineFieldSourcePromise) {
   cachedInlineFieldSourcePromise = (async () => {
    let rawSource
@@ -3199,6 +3238,160 @@ export function buildSandboxedOutputCsp(inlineJsSource = '') {
   "base-uri 'none'",
   "form-action 'none'",
  ].join('; ')
+}
+
+function escapeHtmlText(raw) {
+ return String(raw ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;')
+}
+
+function escapeJsonForInlineScript(val) {
+ return JSON.stringify(val)
+  .replace(/</g, '\\u003c')
+  .replace(/>/g, '\\u003e')
+  .replace(/&/g, '\\u0026')
+}
+
+function buildStandaloneViewBootstrapSource({ packets = [], title = 'Civil Command', laneId = '' } = {}) {
+ const cleanPackets = Array.isArray(packets) ? packets : []
+ const packetsJson = escapeJsonForInlineScript(cleanPackets)
+ const metaJson = escapeJsonForInlineScript({
+  laneId: String(laneId || ''),
+  title: String(title || 'Civil Command'),
+  standalone: true,
+ })
+ return `
+(() => {
+ const PACKETS = ${packetsJson}
+ const SELF_META = ${metaJson}
+ const outputEl = document.getElementById('output')
+ const nativeFetch = typeof window !== 'undefined' && typeof window.fetch === 'function'
+  ? window.fetch.bind(window)
+  : (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null)
+ const extraEnv = {
+  fetch: nativeFetch,
+  getSelfMeta: async () => ({ ...SELF_META }),
+  getSelfLines: async () => [],
+  readTable: async () => null,
+  syncTable: async () => ({ ok: false, count: 0, added: 0, updated: 0 }),
+  setSelfLine: async () => null,
+  setSelfFeatures: async () => null,
+  openLaneTab: async () => null,
+  getClockTimezone: async () => {
+   try {
+    return Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC'
+   }
+   catch {
+    return 'UTC'
+   }
+  },
+  setClockTimezone: async tz => tz,
+  getClockHourFormat: async () => '12h',
+  setClockHourFormat: async fmt => fmt,
+  getClockShowSeconds: async () => false,
+  setClockShowSeconds: async show => Boolean(show),
+ }
+
+ ;(async () => {
+  try {
+   const outcome = await runTransportedScripts(PACKETS, {
+    document,
+    window,
+    console,
+    output: outputEl,
+    extraEnv,
+    disallowLoad: true,
+   })
+   const errs = outcome && Array.isArray(outcome.results)
+    ? outcome.results.filter(r => r && r.error)
+    : []
+   if (errs.length > 0 && outputEl) {
+    for (const r of errs) {
+     const errEl = document.createElement('pre')
+     errEl.style.cssText = 'margin:12px 0 0;padding:10px 12px;background:#2a1215;border:1px solid #f56565;border-radius:6px;color:#feb2b2;font:12px/1.45 monospace;white-space:pre-wrap;'
+     errEl.textContent = (r.lineNumber ? 'Line ' + r.lineNumber + ': ' : '') + r.error
+     outputEl.appendChild(errEl)
+    }
+   }
+  }
+  catch (err) {
+   if (outputEl) {
+    const errEl = document.createElement('pre')
+    errEl.style.cssText = 'margin:12px 0 0;padding:10px 12px;background:#2a1215;border:1px solid #f56565;border-radius:6px;color:#feb2b2;font:12px/1.45 monospace;white-space:pre-wrap;'
+    errEl.textContent = err && err.message ? err.message : String(err)
+    outputEl.appendChild(errEl)
+   }
+  }
+ })()
+})()
+`
+}
+
+export function buildStandaloneViewCsp(inlineJsSource = '') {
+ const cleanJs = String(inlineJsSource).replace(/\r\n?/g, '\n')
+ const hashB64 = encodeBytesBase64(sha256Bytes(cleanJs))
+ return [
+  "default-src 'none'",
+  `script-src 'sha256-${hashB64}'`,
+  "style-src 'unsafe-inline'",
+  "img-src 'self' data: blob:",
+  "font-src 'self' data:",
+  "media-src 'self' data: blob:",
+  "connect-src 'self'",
+  "frame-src 'none'",
+  "child-src 'none'",
+  "worker-src 'none'",
+  "object-src 'none'",
+  "base-uri 'self'",
+  "form-action 'self'",
+ ].join('; ')
+}
+
+export function buildStandaloneViewHtml({ packets = [], title = 'Civil Command', fieldModuleSource = '', scrollbar = null, laneId = '' } = {}) {
+ const sb = scrollbar && typeof scrollbar === 'object' && scrollbar.css
+  ? scrollbar
+  : resolveScrollbarColor(DEFAULT_SCROLLBAR_COLOR)
+ const safeCss = String(sb.css || '#383838 transparent').replace(/[<>;"']/g, '')
+ const safeThumb = String(sb.thumb || '#383838').replace(/[<>;"']/g, '')
+ const safeTrack = String(sb.track || 'transparent').replace(/[<>;"']/g, '')
+ const cleanTitle = typeof title === 'string' && title.trim() ? title.trim() : 'Civil Command'
+ const inlineJs = escapeInlineScript(
+  `${fieldModuleSource}\n${buildStandaloneViewBootstrapSource({ packets, title: cleanTitle, laneId })}`
+ ).replace(/\r\n?/g, '\n')
+ const csp = buildStandaloneViewCsp(inlineJs)
+
+ return [
+  '<!doctype html>',
+  '<html lang="en">',
+  '<head>',
+  '<meta charset="utf-8">',
+  '<meta name="viewport" content="width=device-width, initial-scale=1">',
+  `<title>${escapeHtmlText(cleanTitle)}</title>`,
+  `<meta http-equiv="Content-Security-Policy" content="${csp}">`,
+  '<style>',
+  `:root { --scrollbar-color: ${safeCss}; --scrollbar-thumb-color: ${safeThumb}; --scrollbar-track-color: ${safeTrack}; color-scheme: dark; scrollbar-color: var(--scrollbar-color); }`,
+  '@supports not (scrollbar-color: #383838 transparent) {',
+  ' ::-webkit-scrollbar { height: 10px; width: 10px; }',
+  ' ::-webkit-scrollbar-track { background: var(--scrollbar-track-color, transparent); }',
+  ' ::-webkit-scrollbar-thumb { background-color: var(--scrollbar-thumb-color, #383838); border-radius: 5px; }',
+  '}',
+  'html, body { background: #0e0e0e; box-sizing: border-box; color: #f4f4f4; font-family: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 14px; line-height: 1.45; margin: 0; padding: 0; }',
+  '[hidden] { display: none !important; }',
+  '::selection { background: #ffffff80; color: black; }',
+  '#output { box-sizing: border-box; min-height: 100vh; padding: 0.85em 1em; }',
+  '#output > :first-child { margin-top: 0; }',
+  '#output > :last-child { margin-bottom: 0; }',
+  '</style>',
+  '</head>',
+  '<body>',
+  '<div id="output"></div>',
+  `<script type="module">${inlineJs}</script>`,
+  '</body>',
+  '</html>',
+ ].join('\n')
 }
 
 export function buildSandboxedOutputSrcdoc({ frameId, fieldModuleSource, scrollbar = null } = {}) {

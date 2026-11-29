@@ -1084,6 +1084,7 @@ export async function agentEvalLane(rootKv, options = {}) {
    secretMeta: evaluated.secretMeta,
    tables: evaluated.tables,
    laneId: evaluated.laneId,
+   title: evaluated.title,
    laneData: sessionKv.namespace(evaluated.laneId),
    importLaneFn: evaluated.importLaneFn,
    fetch: safeFetch,

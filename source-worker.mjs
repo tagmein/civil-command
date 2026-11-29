@@ -2,6 +2,7 @@ import {
  cloneScopeData,
  compileFieldScriptLines,
  createExecutionBudget,
+ createTransport,
  defaultValueForType,
  field,
  formatValue,
@@ -592,6 +593,7 @@ async function handleSimulateHttpMessage(msg) {
  const {
   runId,
   laneId = 'lane',
+  title = '',
   lines = [],
   inputs = [],
   inputsEnv = null,
@@ -676,9 +678,11 @@ async function handleSimulateHttpMessage(msg) {
   return env
  }
 
+ const simTransport = createTransport()
  const compiled = compileFieldScriptLines(lines, { filename: laneId || 'lane', limits })
  const startupOutcome = await runCompiledLines(compiled, {
   initialState: buildSimState(requestObj),
+  transport: simTransport,
   includePreviews: false,
   limits,
   executionBudget,
@@ -691,6 +695,7 @@ async function handleSimulateHttpMessage(msg) {
   }
   return runCompiledLines(compiled, {
    initialState: buildSimState(freshReq),
+   transport: createTransport(),
    includePreviews: false,
    limits,
    executionBudget,
@@ -716,6 +721,9 @@ async function handleSimulateHttpMessage(msg) {
    req: requestObj,
    laneState: startupOutcome.state,
    runFreshLane,
+   transport: simTransport,
+   startupPackets: Array.isArray(startupOutcome.sent) ? startupOutcome.sent : [],
+   title: typeof title === 'string' ? title : '',
    cors,
   })
  }
@@ -726,6 +734,30 @@ async function handleSimulateHttpMessage(msg) {
   }
   if (httpResult.bodyValue !== undefined) {
    httpResult.bodyValue = redactSecretValue(httpResult.bodyValue, secretValues)
+  }
+  if (httpResult._viewRender && typeof httpResult._viewRender === 'object') {
+   if (typeof httpResult._viewRender.title === 'string') {
+    httpResult._viewRender.title = redactSecretText(httpResult._viewRender.title, secretValues)
+   }
+   if (httpResult._viewRender.headers && typeof httpResult._viewRender.headers === 'object') {
+    httpResult._viewRender.headers = redactSecretValue(httpResult._viewRender.headers, secretValues)
+   }
+   if (Array.isArray(httpResult._viewRender.packets)) {
+    const seen = new WeakMap()
+    httpResult._viewRender.packets = httpResult._viewRender.packets.map(pkt => {
+     if (!pkt || typeof pkt !== 'object') {
+      return pkt
+     }
+     const cleanPkt = { ...pkt }
+     if (Array.isArray(cleanPkt.args)) {
+      cleanPkt.args = redactSecretValue(cleanPkt.args, secretValues, seen)
+     }
+     if (cleanPkt.bindings && typeof cleanPkt.bindings === 'object') {
+      cleanPkt.bindings = redactSecretValue(cleanPkt.bindings, secretValues, seen)
+     }
+     return cleanPkt
+    })
+   }
   }
  }
 

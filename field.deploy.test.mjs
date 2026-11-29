@@ -118,12 +118,14 @@ import {
  sessionModalSource,
  shellQuote,
  simulateLaneRequest,
+ simulateLaneRequestInWorker,
  tableRowKey,
  utf8ByteLength,
  validateSshTarget,
  withKvTriggers,
  writeLaneSyncBundleToKv,
 } from './field.fixtures.mjs'
+import { buildStandaloneViewHtml } from './sandbox.mjs'
 import {
  extractLocalMjsImports,
  generateFastResyncScript,
@@ -1740,6 +1742,30 @@ test('UI integration: Configure Lane HTTP Server feature, Server tab mock tester
   await sv['send-btn'].listeners.click()
   assert.equal(sv['resp-status'].textContent, '200')
   assert.deepEqual(JSON.parse(sv['resp-pre'].textContent), { path: '/ping', q: 'pong' })
+  assert.equal(sv['resp-view-tabs'].hidden, true)
+  assert.equal(sv['resp-preview-frame'].hidden, true)
+  assert.equal(sv['resp-pre'].hidden, false)
+
+  // 4b. Test HTML Preview | Raw toggle when handler responds with ; send / !r.respondView
+  apiLane.notebook.rows[2]['input-el'].value = '; to get (\n ; to { r } $argv\n ; send (\n  ; to h !document.createElement h1\n  ; set \'Hi\' h.textContent\n  $h\n )\n !r.respondView \'Hi Page\'\n)'
+  await apiLane.notebook.rows[2]['input-el'].listeners.input()
+  sv['path-input'].value = '/'
+  await sv['send-btn'].listeners.click()
+  assert.equal(sv['resp-status'].textContent, '200')
+  assert.equal(sv['resp-view-tabs'].hidden, false)
+  assert.equal(sv['resp-preview-frame'].hidden, false)
+  assert.equal(sv['resp-pre'].hidden, true)
+  assert.match(sv['resp-preview-frame'].srcdoc, /<!doctype html>/)
+  await sv['resp-raw-tab'].listeners.click()
+  assert.equal(sv['resp-preview-frame'].hidden, true)
+  assert.equal(sv['resp-pre'].hidden, false)
+  await sv['resp-preview-tab'].listeners.click()
+  assert.equal(sv['resp-preview-frame'].hidden, false)
+  assert.equal(sv['resp-pre'].hidden, true)
+
+  // Restore JSON handler before sync/deploy checks
+  apiLane.notebook.rows[2]['input-el'].value = '; to get (\n ; to { r } $argv\n ; object { path $r.path } { q $r.query.q }\n)'
+  await apiLane.notebook.rows[2]['input-el'].listeners.input()
 
   // 5. Open Top-Rail Servers modal -> add an external civil-memory SSH server
   await laneControl.rails['servers-btn'].listeners.click()
@@ -3128,5 +3154,252 @@ test('deploy-api.mjs readRuntimeFiles + generateDeployScript: isolated deployed 
   }
   await new Promise(resolve => cmServer.close(resolve))
   await fs.rm(serviceDir, { recursive: true, force: true })
+ }
+})
+
+test('lane-http.mjs + sandbox.mjs: repeated ; send packets in handlers, respondView startup sharing, expression-mode View, secret redaction, and script-tag escaping', async () => {
+ // 1. Repeated ; send inside ; to get ( ... ) materializes all packets into standalone HTML
+ const multiSendLines = [
+  '; to make-badge (\n ; to { label } $argv\n ; send (\n  ; to el !document.createElement span\n  ; set $label el.textContent\n  $el\n )\n)',
+  '; to get (\n ; to { req } $argv\n ; send (\n  ; to h !document.createElement h1\n  ; set $req.path h.textContent\n  $h\n )\n !make-badge ready\n)',
+ ]
+ const multiRes = await simulateLaneRequest({
+  lines: multiSendLines,
+  title: 'Multi Send Site',
+  req: { method: 'GET', path: '/landing' },
+  forceFresh: true,
+ })
+ assert.equal(multiRes.status, 200)
+ assert.equal(multiRes.isView, true)
+ assert.equal(multiRes.viewPacketsCount, 2)
+ assert.match(multiRes.headers['Content-Type'], /^text\/html/)
+ assert.match(multiRes.bodyText, /<title>Multi Send Site<\/title>/)
+ assert.match(multiRes.bodyText, /Content-Security-Policy/)
+ assert.match(multiRes.bodyText, /\/landing/)
+ assert.match(multiRes.bodyText, /ready/)
+
+ // 2. Shared top-level ; send packets + JSON /health + !req.respondView on /
+ const sharedLines = [
+  "; to sharedTitle 'Shared View'",
+  "; send (\n ; to d !document.createElement div\n ; set $sharedTitle d.textContent\n $d\n)",
+  '; to get (\n ; to { req } $argv\n [ match\n  { [ propertyIs /health req.path ] : ; object { ok true } }\n  { [ propertyIs /combo req.path ] (\n   ; send (\n    ; to p !document.createElement p\n    ; set \'Extra\' p.textContent\n    $p\n   )\n   !req.respondView { status 201 } { title \'Combo Page\' } { includeStartup true }\n  ) }\n  { true : !req.respondView }\n ]\n)',
+ ]
+ const healthRes = await simulateLaneRequest({
+  lines: sharedLines,
+  title: 'Shared Site',
+  req: { method: 'GET', path: '/health' },
+  forceFresh: true,
+ })
+ assert.equal(healthRes.status, 200)
+ assert.equal(healthRes.isJson, true)
+ assert.deepEqual(JSON.parse(healthRes.bodyText), { ok: true })
+
+ const rootRes = await simulateLaneRequest({
+  lines: sharedLines,
+  title: 'Shared Site',
+  req: { method: 'GET', path: '/' },
+  forceFresh: true,
+ })
+ assert.equal(rootRes.status, 200)
+ assert.equal(rootRes.viewPacketsCount, 1)
+ assert.match(rootRes.bodyText, /<title>Shared Site<\/title>/)
+ assert.match(rootRes.bodyText, /Shared View/)
+
+ const comboRes = await simulateLaneRequest({
+  lines: sharedLines,
+  title: 'Shared Site',
+  req: { method: 'GET', path: '/combo' },
+  forceFresh: true,
+ })
+ assert.equal(comboRes.status, 201)
+ assert.equal(comboRes.viewPacketsCount, 2)
+ assert.match(comboRes.bodyText, /<title>Combo Page<\/title>/)
+ assert.match(comboRes.bodyText, /Shared View/)
+ assert.match(comboRes.bodyText, /Extra/)
+
+ // 3. Expression-mode lane ending in ; send ( ... ) + HEAD request omits body
+ const exprLines = [
+  "; send (\n ; to h !document.createElement h1\n ; set 'One' h.textContent\n $h\n)",
+  "; send (\n ; to p !document.createElement p\n ; set 'Two' p.textContent\n $p\n)",
+ ]
+ const exprGet = await simulateLaneRequest({
+  lines: exprLines,
+  title: 'Expr View',
+  req: { method: 'GET', path: '/' },
+  forceFresh: true,
+ })
+ assert.equal(exprGet.status, 200)
+ assert.equal(exprGet.viewPacketsCount, 2)
+ assert.match(exprGet.bodyText, /One/)
+ assert.match(exprGet.bodyText, /Two/)
+
+ const exprHead = await simulateLaneRequest({
+  lines: exprLines,
+  title: 'Expr View',
+  req: { method: 'HEAD', path: '/' },
+  forceFresh: true,
+ })
+ assert.equal(exprHead.status, 200)
+ assert.match(exprHead.headers['Content-Type'], /^text\/html/)
+ assert.equal(exprHead.bodyText, '')
+
+ // 4. Secret redaction inside isolated worker View rendering + </script> escaping
+ const secretRes = await simulateLaneRequestInWorker({
+  laneId: 'secret-view',
+  title: 'Secret View',
+  lines: [
+   '; to get (\n ; to { req } $argv\n ; send (\n  ; to p !document.createElement p\n  ; set $argv.0 p.textContent\n  $p\n ) $apiSecret\n !req.respondView $apiSecret\n)',
+  ],
+  inputs: [{ name: 'apiSecret', type: 'secret' }],
+  inputsEnv: { apiSecret: 'top-secret-token-999' },
+  secretMeta: {
+   secretNames: ['apiSecret'],
+   secretSetNames: ['apiSecret'],
+   secretValues: ['top-secret-token-999'],
+  },
+  req: { method: 'GET', path: '/' },
+ })
+ assert.equal(secretRes.status, 200)
+ assert.match(secretRes.headers['Content-Type'], /^text\/html/)
+ assert.equal(secretRes.bodyText.includes('top-secret-token-999'), false)
+
+ const escapedHtml = buildStandaloneViewHtml({
+  title: 'Escape <Test>',
+  fieldModuleSource: 'export function runTransportedScripts() { return { results: [] } }',
+  packets: [{ version: 1, kind: 'field-script', ast: [], args: ['</script><script>alert(1)</script>'], bindings: {} }],
+ })
+ assert.equal(escapedHtml.includes('</script><script>alert(1)'), false)
+ assert.match(escapedHtml, /<title>Escape &lt;Test&gt;<\/title>/)
+})
+
+test('lane-server.mjs: end-to-end View HTML response via ; send + req.respondView alongside JSON Data API route', async () => {
+ const store = new Map()
+ const cmServer = http.createServer(async (req, res) => {
+  const u = new URL(req.url, 'http://127.0.0.1')
+  const key = u.searchParams.get('key') || ''
+  const bp = u.searchParams.get('modeOptions.disk.basePath') || ''
+  const storeKey = `${bp}::${key}`
+  if (req.method === 'GET') {
+   if (!store.has(storeKey)) {
+    res.writeHead(404)
+    res.end('Not found')
+    return
+   }
+   res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8' })
+   res.end(store.get(storeKey))
+   return
+  }
+  if (req.method === 'POST') {
+   const chunks = []
+   for await (const ch of req) { chunks.push(ch) }
+   store.set(storeKey, Buffer.concat(chunks).toString('utf8'))
+   res.writeHead(200)
+   res.end('ok')
+   return
+  }
+  if (req.method === 'DELETE') {
+   store.delete(storeKey)
+   res.writeHead(200)
+   res.end('ok')
+   return
+  }
+  res.writeHead(405)
+  res.end('Method not allowed')
+ })
+ await new Promise(resolve => cmServer.listen(0, '127.0.0.1', resolve))
+ const cmPort = cmServer.address().port
+ const cmUrl = `http://127.0.0.1:${cmPort}`
+ const basePath = '/tmp/lane-view-server-test'
+ const remoteKv = httpKV({ baseUrl: normalizeCivilMemoryBaseUrl(cmUrl), basePath, switchable: false })
+ const laneId = 'view-site-lane'
+
+ await writeLaneSyncBundleToKv(remoteKv, {
+  mainLaneId: laneId,
+  includeImports: false,
+  lanes: [
+   {
+    id: laneId,
+    title: 'View Site',
+    records: [
+     { id: 'l1', text: '; to count $items.length', updatedAt: null },
+     {
+      id: 'l2',
+      text: '; to render-site (\n ; send (\n  ; to h !document.createElement h1\n  ; set [ ; add \'Items: \' $count ] h.textContent\n  $h\n )\n ; send (\n  ; to p !document.createElement p\n  ; set \'Powered by Civil Command\' p.textContent\n  $p\n )\n)',
+      updatedAt: null,
+     },
+     { id: 'l3', text: '!render-site', updatedAt: null },
+     {
+      id: 'l4',
+      text: '; to get (\n ; to { req } $argv\n [ match\n  { [ propertyIs /api/items req.path ] : ; object { count $count } { rows $items } }\n  { true : !req.respondView }\n ]\n)',
+      updatedAt: null,
+     },
+    ],
+    inputs: [],
+    tables: [
+     {
+      id: 'tbl-items',
+      name: 'items',
+      columns: [{ id: 'c1', name: 'title', type: 'text' }],
+      rows: [{ id: 'r1', values: { c1: 'Alpha' } }],
+     },
+    ],
+   },
+  ],
+ })
+
+ const srv = createLaneHttpServer({
+  laneId,
+  slug: 'view-site',
+  civilMemoryUrl: cmUrl,
+  dataBasePath: basePath,
+  includeImports: false,
+  cors: true,
+ })
+
+ try {
+  const status = await srv.reload({ force: true })
+  assert.equal(status.ok, true)
+  const addr = await srv.listen(0, '127.0.0.1')
+  const baseUrl = `http://127.0.0.1:${addr.port}`
+
+  const htmlResp = await fetch(`${baseUrl}/`)
+  assert.equal(htmlResp.status, 200)
+  assert.match(htmlResp.headers.get('content-type') || '', /^text\/html/)
+  const html = await htmlResp.text()
+  assert.match(html, /<!doctype html>/)
+  assert.match(html, /<title>View Site<\/title>/)
+  assert.match(html, /Powered by Civil Command/)
+  const packetsMatch = /const PACKETS = (\[.*?\])\n/.exec(html)
+  assert.ok(packetsMatch, 'Expected PACKETS JSON in standalone view HTML')
+  const embeddedPackets = JSON.parse(packetsMatch[1])
+  assert.equal(embeddedPackets.length, 2)
+  const domEls = []
+  const fakeDoc = {
+   createElement(tag) {
+    const el = { tag, nodeType: 1, textContent: '', attributes: {}, style: {}, setAttribute(k, v) { this.attributes[k] = v }, appendChild() {} }
+    return el
+   },
+  }
+  const fakeOutput = {
+   appendChild(el) { domEls.push(el) },
+  }
+  await runTransportedScripts(embeddedPackets, { document: fakeDoc, window: {}, output: fakeOutput })
+  assert.equal(domEls.length, 2)
+  assert.equal(domEls[0].textContent, 'Items: 1')
+  assert.equal(domEls[1].textContent, 'Powered by Civil Command')
+
+  const apiResp = await fetch(`${baseUrl}/api/items`)
+  assert.equal(apiResp.status, 200)
+  assert.match(apiResp.headers.get('content-type') || '', /application\/json/)
+  const json = await apiResp.json()
+  assert.equal(json.count, 1)
+  assert.equal(json.rows[0].title, 'Alpha')
+ }
+ finally {
+  await srv.close()
+  if (typeof cmServer.closeAllConnections === 'function') {
+   cmServer.closeAllConnections()
+  }
+  await new Promise(resolve => cmServer.close(resolve))
  }
 })
