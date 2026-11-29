@@ -31,6 +31,7 @@ import {
  agentMutateLaneTable,
  bindSecretStoreToKv,
  buildBreadcrumbs,
+ buildCollectionEntryId,
  buildDataUrl,
  checkExportTargetsAccess,
  closePackageInSession,
@@ -45,6 +46,7 @@ import {
  createServerSecretStore,
  defaultValueForType,
  deletePagedIds,
+ deleteTableRow,
  dirModalSource,
  encodeKeySegment,
  exportDeployModalSource,
@@ -84,6 +86,7 @@ import {
  normalizeExportTargetsAndValue,
  normalizeKvChunkBytes,
  normalizePrimitiveType,
+ normalizeSessionCollection,
  normalizeSessionLinkIds,
  normalizeSessionSettings,
  openPackageInSession,
@@ -103,12 +106,15 @@ import {
  runTransportedScripts,
  saveLaneScript,
  saveSessionVersion,
+ saveTableSchema,
  scriptLineKey,
+ sessionCollectionKey,
  sessionMetaKey,
  sessionModalSource,
  sessionSettingsEqual,
  setKvChunkBytes,
  setLaneSecret,
+ setSessionCollection,
  setSessionDataDir,
  setSessionLinks,
  setSessionSettings,
@@ -4686,4 +4692,343 @@ test('storage.mjs session settings (minimap, minimapScale): normalization, non-d
  await setSessionSettings(kv, win, forked.sessionId, { minimap: false, minimapScale: 0.75 })
  const checkA = await switchBrowserSession(kv, win, sA.sessionId)
  assert.deepEqual(checkA.settings, { minimap: true, minimapScale: 1.5 })
+})
+
+test('storage.mjs session collection: immediate non-dirty persistence, deduplication, saveSessionVersion, and forkSession inheritance', async () => {
+ const kvMap = new Map()
+ const makeHash = prefix => ({
+  namespace(seg) { return makeHash(prefix.endsWith('#') ? `${prefix}${seg}` : `${prefix}/${seg}`) },
+  hashNamespace(ns) { return makeHash(`${ns}#`) },
+  withBasePath() { return kv },
+  setBasePath() {},
+  async get(k) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; return kvMap.has(full) ? kvMap.get(full) : null },
+  async set(k, v) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; kvMap.set(full, String(v)) },
+  async delete(k) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; kvMap.delete(full) },
+ })
+ const kv = {
+  namespace(p) { return makeHash(p ? `${p}.` : '') },
+  hashNamespace(ns) { return makeHash(`${ns}#`) },
+  withBasePath() { return kv },
+  setBasePath() {},
+  async get(k) { return kvMap.has(k) ? kvMap.get(k) : null },
+  async set(k, v) { kvMap.set(k, String(v)) },
+  async delete(k) { kvMap.delete(k) },
+ }
+ const makeMem = () => {
+  const m = new Map()
+  return { getItem(k) { return m.has(k) ? m.get(k) : null }, setItem(k, v) { m.set(k, String(v)) }, removeItem(k) { m.delete(k) } }
+ }
+ let seq = 0
+ const win = { localStorage: makeMem(), sessionStorage: makeMem(), crypto: { randomUUID: () => `sess-coll-${++seq}` } }
+
+ const sess = await initSessionState(kv, win)
+ assert.deepEqual(sess.collection, [])
+
+ const id1 = buildCollectionEntryId({ laneId: 'lane-1', tableId: 'tbl-1', rowId: 'row-1', colId: 'col-1' })
+ assert.equal(id1, 'lane-1:tbl-1:row-1:col-1')
+
+ const norm = normalizeSessionCollection([
+  { laneId: 'lane-1', laneTitle: 'Alpha', packageId: DEFAULT_PACKAGE_ID, tableId: 'tbl-1', tableName: 'items', rowId: 'row-1', rowNumber: 1, colId: 'col-1', colName: 'Name', valuePreview: 'Widget' },
+  { laneId: 'lane-1', laneTitle: 'Alpha', packageId: DEFAULT_PACKAGE_ID, tableId: 'tbl-1', tableName: 'items', rowId: 'row-1', rowNumber: 1, colId: 'col-1', colName: 'Name', valuePreview: 'Duplicate' },
+  { laneId: '', tableId: 'tbl-1', rowId: 'row-1', colId: 'col-1' },
+ ])
+ assert.equal(norm.length, 1)
+ assert.equal(norm[0].id, id1)
+ assert.equal(norm[0].ghost, false)
+
+ const setRes = await setSessionCollection(kv, win, sess.sessionId, norm)
+ assert.equal(setRes.ok, true)
+ assert.equal(setRes.collection.length, 1)
+ assert.equal(setRes.meta.version, 1)
+ assert.ok(await kv.get(sessionCollectionKey(sess.sessionId)))
+
+ const saved = await saveSessionVersion(kv, win, sess.sessionId, { incrementVersion: true })
+ assert.equal(saved.meta.version, 2)
+ assert.equal(saved.collection.length, 1)
+ assert.equal(saved.collection[0].id, id1)
+
+ const forked = await forkSession(kv, win, sess.sessionId, { name: 'Forked Collection' })
+ assert.equal(forked.collection.length, 1)
+ assert.equal(forked.collection[0].id, id1)
+
+ await setSessionCollection(kv, win, forked.sessionId, [])
+ const reloadedOrig = await switchBrowserSession(kv, win, sess.sessionId)
+ assert.equal(reloadedOrig.collection.length, 1)
+})
+
+test('Workspace Collection sidebar card: cross-lane & cross-package cell jumps, locked-package prompt, closed-lane verification, and ghost bookmark modal', async () => {
+ const mainSource = await fs.readFile(new URL('./src/main.fs', import.meta.url), 'utf8')
+ const laneSource = await fs.readFile(new URL('./src/lane-control.fs', import.meta.url), 'utf8')
+ const notebookSource = await fs.readFile(new URL('./src/lane-notebook.fs', import.meta.url), 'utf8')
+ const inputsSource = await fs.readFile(new URL('./src/lane-inputs.fs', import.meta.url), 'utf8')
+ const scopeSource = await fs.readFile(new URL('./src/lane-scope.fs', import.meta.url), 'utf8')
+ const dataSource = await fs.readFile(new URL('./src/lane-data.fs', import.meta.url), 'utf8')
+ const confirmModalSource = await fs.readFile(new URL('./src/confirm-modal.fs', import.meta.url), 'utf8')
+ const rowPickerModalSource = await fs.readFile(new URL('./src/lane-row-picker-modal.fs', import.meta.url), 'utf8')
+ const outputSource = await fs.readFile(new URL('./src/lane-output.fs', import.meta.url), 'utf8')
+ const modalSource = await fs.readFile(new URL('./src/lane-modal.fs', import.meta.url), 'utf8')
+ const configModalSource = await fs.readFile(new URL('./src/lane-config-modal.fs', import.meta.url), 'utf8')
+ const importModalSource = await fs.readFile(new URL('./src/lane-import-modal.fs', import.meta.url), 'utf8')
+ const railsSource = await fs.readFile(new URL('./src/lane-rails.fs', import.meta.url), 'utf8')
+
+ const kvMap = new Map()
+ const makeHash = prefix => ({
+  namespace(seg) { return makeHash(prefix.endsWith('#') ? `${prefix}${seg}` : `${prefix}/${seg}`) },
+  hashNamespace(ns) { return makeHash(`${ns}#`) },
+  withBasePath() { return rootKv },
+  setBasePath() {},
+  async get(k) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; return kvMap.has(full) ? kvMap.get(full) : null },
+  async set(k, v) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; kvMap.set(full, String(v)) },
+  async delete(k) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; kvMap.delete(full) },
+ })
+ const rootKv = {
+  namespace(p) { return makeHash(p ? `${p}.` : '') },
+  hashNamespace(ns) { return makeHash(`${ns}#`) },
+  withBasePath() { return rootKv },
+  setBasePath() {},
+  async get(k) { return kvMap.has(k) ? kvMap.get(k) : null },
+  async set(k, v) { kvMap.set(k, String(v)) },
+  async delete(k) { kvMap.delete(k) },
+ }
+ const createMockEl = (tagName = 'div') => ({
+  tagName: tagName.toUpperCase(),
+  className: '',
+  id: '',
+  textContent: '',
+  value: '',
+  type: '',
+  title: '',
+  hidden: false,
+  disabled: false,
+  readOnly: false,
+  checked: false,
+  style: {},
+  attributes: {},
+  listeners: {},
+  children: [],
+  parentNode: null,
+  setAttribute(k, v) { this.attributes[k] = String(v) },
+  getAttribute(k) { return this.attributes[k] ?? null },
+  contains(target) {
+   if (!target) return false
+   if (target === this) return true
+   return this.children.some(c => typeof c.contains === 'function' && c.contains(target))
+  },
+  appendChild(child) {
+   if (child) {
+    if (child.parentNode && child.parentNode !== this && Array.isArray(child.parentNode.children)) {
+     const idx = child.parentNode.children.indexOf(child)
+     if (idx !== -1) child.parentNode.children.splice(idx, 1)
+    }
+    this.children.push(child)
+    child.parentNode = this
+   }
+   return child
+  },
+  replaceChildren(...nodes) { this.children = []; for (const n of nodes) this.appendChild(n) },
+  addEventListener(ev, fn) { this.listeners[ev] = fn },
+  removeEventListener(ev) { delete this.listeners[ev] },
+  focus() { this.focused = true },
+  select() {},
+  scrollIntoView() {},
+  remove() {
+   if (this.parentNode && Array.isArray(this.parentNode.children)) {
+    const idx = this.parentNode.children.indexOf(this)
+    if (idx !== -1) this.parentNode.children.splice(idx, 1)
+    this.parentNode = null
+   }
+  },
+ })
+ const makeMem = () => {
+  const m = new Map()
+  return { getItem(k) { return m.has(k) ? m.get(k) : null }, setItem(k, v) { m.set(k, String(v)) }, removeItem(k) { m.delete(k) } }
+ }
+ let uuid = 0
+ const mockWindow = {
+  Array, Boolean, Date, Intl, JSON, Math, Number, Object, Reflect, String,
+  decodeURIComponent, encodeURIComponent,
+  setTimeout, clearTimeout,
+  localStorage: makeMem(),
+  sessionStorage: makeMem(),
+  crypto: { randomUUID: () => `coll-ui-uuid-${++uuid}` },
+  history: { pushState(_s, _t, url) { mockWindow.location.pathname = String(url).split('#')[0] || '/' }, replaceState(_s, _t, url) { mockWindow.location.pathname = String(url).split('#')[0] || '/' } },
+  location: { pathname: '/', search: '', hash: '' },
+  addEventListener() {},
+  removeEventListener() {},
+ }
+ const mockDocument = {
+  body: createMockEl('body'),
+  documentElement: createMockEl('html'),
+  defaultView: mockWindow,
+  createElement: createMockEl,
+  addEventListener() {},
+ }
+ const tableHeadRowAddButton = createMockEl('button')
+ const tableHeadRowOpenButton = createMockEl('button')
+ const sidebarEl = createMockEl('div')
+ mockDocument.body.appendChild(sidebarEl)
+
+ const createRuntime = () => field({
+  ...DATA_RUNTIME_ENV,
+  addLaneTable,
+  addTableRow,
+  console: { log() {}, error() {}, warn() {} },
+  createIdleTracker,
+  data: rootKv,
+  defaultValueForType,
+  document: mockDocument,
+  formatImportLine,
+  hasImportCycle,
+  loadLaneTables,
+  normalizePrimitiveType,
+  parseImportLine,
+  primitiveTypes: PRIMITIVE_TYPES,
+  resolveImportValue,
+  resolveScopeColumns,
+  runLines,
+  runTransportedScripts,
+  tableHeadRowAddButton,
+  tableHeadRowOpenButton,
+  window: mockWindow,
+ })
+
+ const origFetch = globalThis.fetch
+ globalThis.fetch = async url => {
+  if (url === '/src/lane-control.fs') return { text: async () => laneSource }
+  if (url === '/src/lane-notebook.fs') return { text: async () => notebookSource }
+  if (url === '/src/lane-inputs.fs') return { text: async () => inputsSource }
+  if (url === '/src/lane-scope.fs') return { text: async () => scopeSource }
+  if (url === '/src/lane-data.fs') return { text: async () => dataSource }
+  if (url === '/src/confirm-modal.fs') return { text: async () => confirmModalSource }
+  if (url === '/src/lane-row-picker-modal.fs') return { text: async () => rowPickerModalSource }
+  if (url === '/src/lane-output.fs') return { text: async () => outputSource }
+  if (url === '/src/lane-modal.fs') return { text: async () => modalSource }
+  if (url === '/src/lane-config-modal.fs') return { text: async () => configModalSource }
+  if (url === '/src/lane-import-modal.fs') return { text: async () => importModalSource }
+  if (url === '/src/lane-rails.fs') return { text: async () => railsSource }
+  if (url === '/src/lane-line-info-modal.fs') return { text: async () => lineInfoModalSource }
+  if (url === '/src/lane-export-modal.fs') return { text: async () => exportModalSource }
+  if (url === '/src/lane-export-deploy-modal.fs') return { text: async () => exportDeployModalSource }
+  if (url === '/src/lane-server.fs') return { text: async () => laneServerSource }
+  if (url === '/src/lane-story.fs') return { text: async () => laneStorySource }
+  if (url === '/src/lane-servers-modal.fs') return { text: async () => laneServersModalSource }
+  if (url === '/src/lane-terminal-modal.fs') return { text: async () => laneTerminalModalSource }
+  if (url === '/src/lane-session-modal.fs') return { text: async () => sessionModalSource }
+  if (url === '/src/lane-package-modal.fs') return { text: async () => packageModalSource }
+  if (url === '/src/lane-dir-modal.fs') return { text: async () => dirModalSource }
+  throw new Error(`Unexpected fetch: ${url}`)
+ }
+
+ try {
+  const f = createRuntime()
+  await f.run(parse(mainSource, '/src/main.fs'))
+  const lc = f.state['lane-control']
+  await lc['confirm-session-data-dir']('')
+  const summary = lc['mount-workspace-summary'](sidebarEl)
+  assert.equal(summary['col-count-el'].textContent, '0')
+  assert.equal(summary['col-empty-el'].hidden, false)
+
+  // Lane 1 in Default package
+  await f.state.tableHeadRowAddButton.listeners.click()
+  const lane1 = f.state.lanes[0]
+  await lc.rename(lane1.id, 'Orders')
+  await lane1.notebook.tabs.data.listeners.click()
+  const dv1 = lane1.notebook['data-view']
+  const tbl1 = await dv1['add-table']('orders')
+  const col1 = await dv1['add-column']('sku', 'text', false)
+  const r1 = await dv1['add-row']()
+  r1.values[col1.id] = 'SKU-100'
+  await dv1['save-row'](tbl1, r1, 0)
+  await dv1['render-grid']()
+
+  // Lane 2 in a passphrase-protected package
+  const createdPkgRes = await lc['create-package']('Vault', 'secret-123')
+  const vaultPkg = createdPkgRes.pkg
+  await lc['set-active-package'](vaultPkg.id)
+  await f.state.tableHeadRowAddButton.listeners.click()
+  const lane2 = f.state.lanes[1]
+  await lc.rename(lane2.id, 'Secrets')
+  await lane2.notebook.tabs.data.listeners.click()
+  const dv2 = lane2.notebook['data-view']
+  const tbl2 = await dv2['add-table']('keys')
+  const col2 = await dv2['add-column']('token', 'text', false)
+  const r2 = await dv2['add-row']()
+  r2.values[col2.id] = 'tok-xyz'
+  await dv2['save-row'](tbl2, r2, 0)
+  await dv2['render-grid']()
+
+  // Save session baseline so we can verify collecting does NOT mark session-dirty
+  await lc['save-session-draft']()
+  assert.equal(lc['session-dirty'], false)
+
+  // Collect cell from Lane 1 and cell from Lane 2 via Cell Menu
+  await dv1['grid-rows'][0].cells[0]['menu-btn'].listeners.click({ stopPropagation() {} })
+  await dv1['cell-collect-btn'].listeners.click({ stopPropagation() {} })
+  await dv2['grid-rows'][0].cells[0]['menu-btn'].listeners.click({ stopPropagation() {} })
+  await dv2['cell-collect-btn'].listeners.click({ stopPropagation() {} })
+
+  assert.equal(lc['session-dirty'], false)
+  assert.equal(summary['draft-box'].hidden, true)
+  assert.equal(summary['col-count-el'].textContent, '2')
+  assert.equal(summary['col-empty-el'].hidden, true)
+  assert.equal(summary['col-items'].length, 2)
+
+  // Close Lane 1 and close Vault package (closing Lane 2), then test jumping from Collection
+  await lc.close(lane1.id)
+  assert.equal(Boolean(lc['by-id'][lane1.id]), false)
+  await lc['close-package'](vaultPkg.id)
+  await lc.close(lane2.id)
+  assert.equal(Boolean(lc['by-id'][lane2.id]), false)
+
+  // Bookmarks across closed lanes and locked packages stay visible in Collection!
+  assert.equal(summary['col-items'].length, 2)
+
+  // Click Lane 1 bookmark -> opens closed Lane 1, switches to Data, selects table, highlights cell
+  await summary['col-items'][0].btn.listeners.click()
+  const reopened1 = lc['by-id'][lane1.id]
+  assert.ok(reopened1)
+  assert.equal(reopened1.notebook['active-tab'], 'data')
+  assert.equal(reopened1.notebook['data-view']['active-table-id'], tbl1.id)
+  assert.match(reopened1.notebook['data-view']['grid-rows'][0].cells[0].td.className, /lane-data-td--highlighted/)
+
+  // Click Lane 2 bookmark while Vault package is closed -> prompts package unlock modal!
+  await summary['col-items'][1].btn.listeners.click()
+  const pkgModal = lc['package-modal']
+  assert.equal(pkgModal['is-open'], true)
+  assert.equal(pkgModal.mode, 'unlock')
+  assert.equal(pkgModal['unlock-id-input'].value, vaultPkg.id)
+  pkgModal['unlock-pass-input'].value = 'secret-123'
+  await pkgModal['unlock-form'].listeners.submit({})
+  const reopened2 = lc['by-id'][lane2.id]
+  assert.ok(reopened2)
+  assert.equal(reopened2.notebook['active-tab'], 'data')
+  assert.equal(reopened2.notebook['data-view']['active-table-id'], tbl2.id)
+  assert.match(reopened2.notebook['data-view']['grid-rows'][0].cells[0].td.className, /lane-data-td--highlighted/)
+
+  // Delete row in Lane 2, close Lane 2, then click Lane 2 bookmark -> must NOT open closed Lane 2, marks ghost + opens Ghost Modal!
+  await deleteTableRow(rootKv, rootKv.namespace(lane2.id), lane2.id, tbl2, r2.id, [])
+  await lc.close(lane2.id)
+  assert.equal(Boolean(lc['by-id'][lane2.id]), false)
+
+  await summary['col-items'][1].btn.listeners.click()
+  assert.equal(Boolean(lc['by-id'][lane2.id]), false)
+  assert.equal(summary['col-items'][1].item.ghost, true)
+  assert.match(summary['col-items'][1].row.className, /workspace-collection-row--ghost/)
+  assert.equal(summary['col-items'][1]['ghost-el'].textContent, 'Missing')
+
+  const confirmModal = lc['confirm-modal']
+  assert.equal(confirmModal['is-open'], true)
+  assert.equal(confirmModal['title-el'].textContent, 'Bookmarked Cell Unavailable')
+  assert.equal(confirmModal['cancel-btn'].textContent, 'Close')
+  assert.equal(confirmModal['confirm-btn'].textContent, 'Remove bookmark')
+
+  // Clicking Remove bookmark removes the ghost item from Collection
+  await confirmModal['confirm-btn'].listeners.click()
+  assert.equal(confirmModal['is-open'], false)
+  assert.equal(summary['col-count-el'].textContent, '1')
+  assert.equal(summary['col-items'].length, 1)
+ }
+ finally {
+  globalThis.fetch = origFetch
+ }
 })

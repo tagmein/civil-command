@@ -1,6 +1,7 @@
 import {
  CELL_FLAGS,
  buildTablesScope,
+ canSetCellFlag,
  coerceDataValue,
  defaultDataValue,
  defaultValueForType,
@@ -70,6 +71,7 @@ import {
  saveScriptLinesAndIndex,
  saveSessionVersion,
  saveTableRow,
+ saveTableRowFlags,
  saveTableSchema,
  saveTableSchemaAndRows,
  setLaneSecret,
@@ -1676,6 +1678,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
    return { ok: false, error: 'Cannot import a table that is already imported from another lane; import from the owner lane directly' }
   }
   const mode = normalizeTableImportMode(options.mode)
+  const allowSetCellFlag = typeof options.allowSetCellFlag === 'boolean' ? options.allowSetCellFlag : undefined
   const explicitLocalName = options.localName ?? options.alias ?? options.tableName ?? options.name
   const trimmedLocal = explicitLocalName !== undefined && explicitLocalName !== null ? String(explicitLocalName).trim() : ''
   const localName = trimmedLocal || sourceTable.name
@@ -1693,6 +1696,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
     tableId: sourceTable.id,
     tableName: sourceTable.name,
     mode,
+    ...(typeof allowSetCellFlag === 'boolean' ? { allowSetCellFlag } : {}),
     ...(customName ? { customName: true } : {}),
     missing: false,
     accessDenied: false,
@@ -1780,13 +1784,25 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
   return { ok: true, laneId, deletedTableId: table.id }
  }
 
- if (isReadOnlyRemoteTable(table)) {
+ const isFlagAction = action === 'set-flag' || action === 'set-cell-flag'
+ if (isReadOnlyRemoteTable(table) && !(isFlagAction && canSetCellFlag(table))) {
   return {
    ok: false,
    readOnly: true,
    laneId,
    tableId: table.id,
-   error: `Table "${table.name || table.id}" is imported as read-only`,
+   error: isFlagAction
+    ? `Table "${table.name || table.id}" does not allow setting cell flags`
+    : `Table "${table.name || table.id}" is imported as read-only`,
+  }
+ }
+ if (isFlagAction && !canSetCellFlag(table)) {
+  return {
+   ok: false,
+   readOnly: true,
+   laneId,
+   tableId: table.id,
+   error: `Table "${table.name || table.id}" does not allow setting cell flags`,
   }
  }
 
@@ -1946,6 +1962,9 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
   if (isNew) {
    table.rows.push(rowRecord)
    await addTableRow(sessionKv, laneData, laneId, table, rowRecord, table.rows.map(r => r.id))
+  }
+  else if (isFlagOnlyAction) {
+   await saveTableRowFlags(sessionKv, laneData, laneId, table, existingRow)
   }
   else {
    await saveTableRow(sessionKv, laneData, laneId, table, existingRow)

@@ -27,6 +27,7 @@ import {
  agentMutateLaneTable,
  buildTablesScope,
  buildUniqueTableViewName,
+ canSetCellFlag,
  checkColumnChangeImpact,
  coerceDataValue,
  collectLaneSyncBundle,
@@ -132,6 +133,7 @@ import {
  runLines,
  runTransportedScripts,
  sanitizeTableViewsForColumns,
+ saveTableRowFlags,
  saveImportedTableLink,
  saveLaneTables,
  saveTableViews,
@@ -9001,8 +9003,14 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
    columns: rContacts.columns,
    rows: rContacts.rows,
   })
-  assert.equal(roDv['grid-rows'][0].cells[1]['menu-btn'].disabled, true)
+  assert.equal(roDv['grid-rows'][0].cells[1]['menu-btn'].disabled, false)
   assert.match(roDv['grid-rows'][0].cells[1].td.className, /lane-data-td--flag-unknown/)
+  await roDv['grid-rows'][0].cells[1]['menu-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(roDv['cell-flag-none-btn'].disabled, true)
+  assert.equal(roDv['cell-flag-unknown-btn'].disabled, true)
+  assert.equal(roDv['cell-flag-incorrect-btn'].disabled, true)
+  assert.notEqual(roDv['cell-collect-btn'].disabled, true)
+  await roDv['close-cell-menu']()
   await roDv['set-cell-flag'](roTbl, roTbl.rows[0], ageCol, 'incorrect')
   assert.equal(roTbl.rows[0].flags[ageCol.id], 'unknown')
 
@@ -9760,6 +9768,345 @@ test('Row schema compactness: Table+Column inline, Display options (None, Templa
   assert.equal(srowAfterNone['ref-tmpl-details'].hidden, true)
   assert.equal(Object.hasOwn(dvReload.tables[1].columns[0], 'refDisplayTemplate'), false)
   assert.equal(dvReload['grid-rows'][0].cells[0]['display-el'].textContent, '42')
+ }
+ finally {
+  globalThis.fetch = origFetch
+ }
+})
+
+test('Cell Menu Collect & Cell flag sections, [ ] Set cell flag import permission, saveTableRowFlags, agentMutateLaneTable, and view.navigate-to-cell', async () => {
+ const mainSource = await fs.readFile(new URL('./src/main.fs', import.meta.url), 'utf8')
+ const laneSource = await fs.readFile(new URL('./src/lane-control.fs', import.meta.url), 'utf8')
+ const notebookSource = await fs.readFile(new URL('./src/lane-notebook.fs', import.meta.url), 'utf8')
+ const inputsSource = await fs.readFile(new URL('./src/lane-inputs.fs', import.meta.url), 'utf8')
+ const scopeSource = await fs.readFile(new URL('./src/lane-scope.fs', import.meta.url), 'utf8')
+ const dataSource = await fs.readFile(new URL('./src/lane-data.fs', import.meta.url), 'utf8')
+ const confirmModalSource = await fs.readFile(new URL('./src/confirm-modal.fs', import.meta.url), 'utf8')
+ const rowPickerModalSource = await fs.readFile(new URL('./src/lane-row-picker-modal.fs', import.meta.url), 'utf8')
+ const outputSource = await fs.readFile(new URL('./src/lane-output.fs', import.meta.url), 'utf8')
+ const modalSource = await fs.readFile(new URL('./src/lane-modal.fs', import.meta.url), 'utf8')
+ const configModalSource = await fs.readFile(new URL('./src/lane-config-modal.fs', import.meta.url), 'utf8')
+ const importModalSource = await fs.readFile(new URL('./src/lane-import-modal.fs', import.meta.url), 'utf8')
+ const railsSource = await fs.readFile(new URL('./src/lane-rails.fs', import.meta.url), 'utf8')
+
+ assert.equal(canSetCellFlag({ id: 't1', columns: [], rows: [] }), true)
+ assert.equal(canSetCellFlag({ id: 't2', remote: { laneId: 'l1', tableId: 't1', mode: 'read-only' } }), false)
+ assert.equal(canSetCellFlag({ id: 't3', remote: { laneId: 'l1', tableId: 't1', mode: 'read-only', allowSetCellFlag: true } }), true)
+ assert.equal(canSetCellFlag({ id: 't4', remote: { laneId: 'l1', tableId: 't1', mode: 'read-write' } }), true)
+ assert.equal(canSetCellFlag({ id: 't5', remote: { laneId: 'l1', tableId: 't1', mode: 'read-write', allowSetCellFlag: false } }), false)
+ assert.equal(canSetCellFlag({ id: 't6', remote: { laneId: 'l1', tableId: 't1', mode: 'read-only', allowSetCellFlag: true, missing: true } }), false)
+
+ assert.equal(Object.hasOwn(normalizeTableRemoteSpec({ laneId: 'l1', tableId: 't1', mode: 'read-only' }), 'allowSetCellFlag'), false)
+ assert.equal(normalizeTableRemoteSpec({ laneId: 'l1', tableId: 't1', mode: 'read-only', allowSetCellFlag: true }).allowSetCellFlag, true)
+ assert.equal(normalizeTableRemoteSpec({ laneId: 'l1', tableId: 't1', mode: 'read-write', allowSetCellFlag: false }).allowSetCellFlag, false)
+
+ const kv = new Map()
+ const makeHash = prefix => ({
+  namespace(seg) { return makeHash(prefix.endsWith('#') ? `${prefix}${seg}` : `${prefix}/${seg}`) },
+  hashNamespace(ns) { return makeHash(`${ns}#`) },
+  withBasePath() { return rootKv },
+  setBasePath() {},
+  async get(k) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; return kv.has(full) ? kv.get(full) : null },
+  async set(k, v) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; kv.set(full, String(v)) },
+  async delete(k) { const full = prefix.endsWith('#') ? `${prefix}${k}` : `${prefix}/${k}`; kv.delete(full) },
+ })
+ const rootKv = {
+  namespace(name) { return makeHash(`${name}.`) },
+  hashNamespace(ns) { return makeHash(`${ns}#`) },
+  withBasePath() { return rootKv },
+  setBasePath() {},
+  async get(k) { return kv.has(k) ? kv.get(k) : null },
+  async set(k, v) { kv.set(k, String(v)) },
+  async delete(k) { kv.delete(k) },
+ }
+
+ const createMockEl = (tagName = 'div') => {
+  const el = {
+   tagName: tagName.toUpperCase(),
+   className: '',
+   id: '',
+   textContent: '',
+   value: '',
+   type: '',
+   title: '',
+   hidden: false,
+   disabled: false,
+   readOnly: false,
+   checked: false,
+   style: {},
+   attributes: {},
+   listeners: {},
+   children: [],
+   parentNode: null,
+   setAttribute(k, v) { this.attributes[k] = String(v) },
+   getAttribute(k) { return this.attributes[k] ?? null },
+   contains(target) {
+    if (!target) return false
+    if (target === this) return true
+    return this.children.some(c => typeof c.contains === 'function' && c.contains(target))
+   },
+   appendChild(child) {
+    if (child) {
+     if (child.parentNode && child.parentNode !== this && Array.isArray(child.parentNode.children)) {
+      const idx = child.parentNode.children.indexOf(child)
+      if (idx !== -1) child.parentNode.children.splice(idx, 1)
+     }
+     this.children.push(child)
+     child.parentNode = this
+    }
+    return child
+   },
+   replaceChildren(...nodes) { this.children = []; for (const n of nodes) this.appendChild(n) },
+   addEventListener(ev, fn) { this.listeners[ev] = fn },
+   removeEventListener(ev) { delete this.listeners[ev] },
+   focus() { this.focused = true },
+   select() {},
+   scrollIntoView() {},
+   remove() {
+    if (this.parentNode && Array.isArray(this.parentNode.children)) {
+     const idx = this.parentNode.children.indexOf(this)
+     if (idx !== -1) this.parentNode.children.splice(idx, 1)
+     this.parentNode = null
+    }
+   },
+  }
+  return el
+ }
+ const makeStore = () => {
+  const m = new Map()
+  return {
+   getItem(k) { return m.has(k) ? m.get(k) : null },
+   setItem(k, v) { m.set(k, String(v)) },
+   removeItem(k) { m.delete(k) },
+  }
+ }
+ let uuid = 0
+ const mockWindow = {
+  Array, Boolean, Date, JSON, Math, Number, Object, Reflect, String,
+  decodeURIComponent, encodeURIComponent,
+  setTimeout, clearTimeout,
+  localStorage: makeStore(),
+  sessionStorage: makeStore(),
+  crypto: { randomUUID: () => `coll-perm-uuid-${++uuid}` },
+  history: { pushState(_s, _t, url) { mockWindow.location.pathname = String(url) }, replaceState(_s, _t, url) { mockWindow.location.pathname = String(url) } },
+  location: { pathname: '/', search: '', hash: '' },
+  addEventListener() {},
+  removeEventListener() {},
+ }
+ const mockDocument = {
+  body: createMockEl('body'),
+  documentElement: createMockEl('html'),
+  defaultView: mockWindow,
+  createElement: createMockEl,
+  addEventListener() {},
+ }
+ const tableHeadRowAddButton = createMockEl('button')
+ const tableHeadRowOpenButton = createMockEl('button')
+ mockDocument.body.appendChild(createMockEl('div'))
+
+ await createNewSession(rootKv, { name: 'Collect Perm Session', dataDirConfirmed: true })
+
+ const createRuntime = () => field({
+  ...DATA_RUNTIME_ENV,
+  canSetCellFlag,
+  console: { log() {}, error() {}, warn() {} },
+  createIdleTracker,
+  data: rootKv,
+  defaultValueForType,
+  document: mockDocument,
+  formatImportLine,
+  hasImportCycle,
+  normalizePrimitiveType,
+  parseImportLine,
+  primitiveTypes: PRIMITIVE_TYPES,
+  resolveImportValue,
+  resolveScopeColumns,
+  runLines,
+  runTransportedScripts,
+  saveTableRowFlags,
+  tableHeadRowAddButton,
+  tableHeadRowOpenButton,
+  window: mockWindow,
+ })
+
+ const origFetch = globalThis.fetch
+ globalThis.fetch = async url => {
+  if (url === '/src/lane-control.fs') return { text: async () => laneSource }
+  if (url === '/src/lane-notebook.fs') return { text: async () => notebookSource }
+  if (url === '/src/lane-inputs.fs') return { text: async () => inputsSource }
+  if (url === '/src/lane-scope.fs') return { text: async () => scopeSource }
+  if (url === '/src/lane-data.fs') return { text: async () => dataSource }
+  if (url === '/src/confirm-modal.fs') return { text: async () => confirmModalSource }
+  if (url === '/src/lane-row-picker-modal.fs') return { text: async () => rowPickerModalSource }
+  if (url === '/src/lane-output.fs') return { text: async () => outputSource }
+  if (url === '/src/lane-modal.fs') return { text: async () => modalSource }
+  if (url === '/src/lane-config-modal.fs') return { text: async () => configModalSource }
+  if (url === '/src/lane-import-modal.fs') return { text: async () => importModalSource }
+  if (url === '/src/lane-rails.fs') return { text: async () => railsSource }
+  if (url === '/src/lane-line-info-modal.fs') return { text: async () => lineInfoModalSource }
+  if (url === '/src/lane-export-modal.fs') return { text: async () => exportModalSource }
+  if (url === '/src/lane-export-deploy-modal.fs') return { text: async () => exportDeployModalSource }
+  if (url === '/src/lane-server.fs') return { text: async () => laneServerSource }
+  if (url === '/src/lane-story.fs') return { text: async () => laneStorySource }
+  if (url === '/src/lane-servers-modal.fs') return { text: async () => laneServersModalSource }
+  if (url === '/src/lane-terminal-modal.fs') return { text: async () => laneTerminalModalSource }
+  if (url === '/src/lane-session-modal.fs') return { text: async () => sessionModalSource }
+  if (url === '/src/lane-package-modal.fs') return { text: async () => packageModalSource }
+  if (url === '/src/lane-dir-modal.fs') return { text: async () => dirModalSource }
+  throw new Error(`Unexpected fetch: ${url}`)
+ }
+
+ try {
+  const f = createRuntime()
+  await f.run(parse(mainSource, '/src/main.fs'))
+  const lc = f.state['lane-control']
+
+  // Owner lane with 2 rows so we can test remote imports and navigate-to-cell + filtering
+  await f.state.tableHeadRowAddButton.listeners.click()
+  const ownerLane = f.state.lanes[0]
+  await lc.rename(ownerLane.id, 'Owner')
+  await ownerLane.notebook.tabs.data.listeners.click()
+  const oDv = ownerLane.notebook['data-view']
+  const itemsTbl = await oDv['add-table']('items')
+  const nameCol = await oDv['add-column']('item', 'text', false)
+  const qtyCol = await oDv['add-column']('qty', 'integer', false)
+  const row1 = await oDv['add-row']()
+  row1.values[nameCol.id] = 'Alpha'
+  row1.values[qtyCol.id] = 10
+  await oDv['save-row'](itemsTbl, row1, 0)
+  const row2 = await oDv['add-row']()
+  row2.values[nameCol.id] = 'Beta'
+  row2.values[qtyCol.id] = 20
+  await oDv['save-row'](itemsTbl, row2, 1)
+  await oDv['render-grid']()
+
+  // Cell Menu sections: Cell flag + Collect
+  assert.equal(oDv['cell-flag-section-label'].textContent, 'Cell flag')
+  assert.equal(oDv['cell-collect-section-label'].textContent, 'Collect')
+  await oDv['grid-rows'][0].cells[0]['menu-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(oDv['cell-collect-label-el'].textContent, 'Collect')
+  await oDv['cell-collect-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(lc['is-cell-collected'](ownerLane.id, itemsTbl.id, row1.id, nameCol.id), true)
+  await oDv['grid-rows'][0].cells[0]['menu-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(oDv['cell-collect-label-el'].textContent, 'Collected')
+  await oDv['cell-collect-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(lc['is-cell-collected'](ownerLane.id, itemsTbl.id, row1.id, nameCol.id), false)
+
+  // Importer lane: test [ ] Set cell flag checkbox on Read-only (enabled) and Read-write (disabled)
+  await f.state.tableHeadRowAddButton.listeners.click()
+  const impLane = f.state.lanes[1]
+  await lc.rename(impLane.id, 'Importer')
+  await impLane.notebook.tabs.data.listeners.click()
+  const iDv = impLane.notebook['data-view']
+  const importModal = lc['table-import-modal']
+
+  await iDv['import-table-btn'].listeners.click()
+  assert.equal(importModal['allow-flag-checkbox'].checked, false)
+  await importModal['rw-btn'].listeners.click()
+  assert.equal(importModal['allow-flag-checkbox'].checked, true)
+  await importModal['ro-btn'].listeners.click()
+  assert.equal(importModal['allow-flag-checkbox'].checked, false)
+
+  // Toggle [x] Set cell flag ON for Read-only import
+  await importModal['lane-items'].find(it => it.id === ownerLane.id).el.listeners.click()
+  await importModal['table-items'].find(it => it.table.id === itemsTbl.id).el.listeners.click()
+  importModal['allow-flag-checkbox'].checked = true
+  await importModal['allow-flag-checkbox'].listeners.change()
+  assert.match(importModal['summary-el'].textContent, /Read-only \(\+ Set cell flag\)/)
+  await importModal.form.listeners.submit({})
+
+  const roFlagTbl = iDv.tables[0]
+  assert.equal(roFlagTbl.remote.mode, 'read-only')
+  assert.equal(roFlagTbl.remote.allowSetCellFlag, true)
+  assert.equal(iDv['remote-mode-badge'].textContent, 'REMOTE · READ-ONLY · FLAG')
+  assert.equal(iDv['add-row-btn'].hidden, true)
+  assert.equal(iDv['grid-rows'][0].cells[1]['input-el'].readOnly, true)
+  assert.equal(iDv['grid-rows'][0].cells[1]['menu-btn'].disabled, false)
+
+  await iDv['grid-rows'][0].cells[1]['menu-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(iDv['cell-flag-unknown-btn'].disabled, false)
+  await iDv['cell-flag-unknown-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(itemsTbl.rows[0].flags[qtyCol.id], 'unknown')
+  assert.equal(itemsTbl.rows[0].values[qtyCol.id], 10)
+
+  // Reopen Import Settings -> switch to Read-write and UNCHECK [ ] Set cell flag
+  await iDv['remote-edit-btn'].listeners.click()
+  assert.equal(importModal['allow-flag-checkbox'].checked, true)
+  await importModal['rw-btn'].listeners.click()
+  importModal['allow-flag-checkbox'].checked = false
+  await importModal['allow-flag-checkbox'].listeners.change()
+  await importModal.form.listeners.submit({})
+
+  assert.equal(roFlagTbl.remote.mode, 'read-write')
+  assert.equal(roFlagTbl.remote.allowSetCellFlag, false)
+  assert.equal(iDv['remote-mode-badge'].textContent, 'REMOTE · READ-WRITE · NO FLAG')
+  await iDv['grid-rows'][0].cells[1]['menu-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(iDv['cell-flag-incorrect-btn'].disabled, true)
+  assert.notEqual(iDv['cell-collect-btn'].disabled, true)
+  await iDv['close-cell-menu']()
+  await iDv['set-cell-flag'](roFlagTbl, roFlagTbl.rows[0], qtyCol, 'incorrect')
+  assert.equal(itemsTbl.rows[0].flags[qtyCol.id], 'unknown')
+
+  // Agent API respects allowSetCellFlag
+  const apiLaneId = 'agent-flag-imp'
+  await registerLaneInPackage(rootKv, apiLaneId, 'AgentImp', DEFAULT_PACKAGE_ID)
+  const impRes = await agentMutateLaneTable(rootKv, {
+   laneId: apiLaneId,
+   action: 'import-table',
+   sourceLane: ownerLane.id,
+   sourceTable: itemsTbl.id,
+   mode: 'read-only',
+   allowSetCellFlag: true,
+   localName: 'ro_flag_api',
+  })
+  assert.equal(impRes.ok, true)
+  assert.equal(impRes.table.remote.allowSetCellFlag, true)
+  const flagRes = await agentMutateLaneTable(rootKv, {
+   laneId: apiLaneId,
+   action: 'set-flag',
+   table: 'ro_flag_api',
+   rowId: row2.id,
+   flags: { [nameCol.id]: 'incorrect' },
+  })
+  assert.equal(flagRes.ok, true)
+  const ownerTablesReloaded = await loadLaneTables(rootKv, rootKv.namespace(ownerLane.id), ownerLane.id)
+  assert.equal(ownerTablesReloaded[0].rows[1].flags[nameCol.id], 'incorrect')
+
+  const impRwNoFlag = await agentMutateLaneTable(rootKv, {
+   laneId: apiLaneId,
+   action: 'import-table',
+   sourceLane: ownerLane.id,
+   sourceTable: itemsTbl.id,
+   mode: 'read-write',
+   allowSetCellFlag: false,
+   localName: 'rw_no_flag_api',
+  })
+  assert.equal(impRwNoFlag.ok, true)
+  assert.equal(impRwNoFlag.table.remote.allowSetCellFlag, false)
+  const blockedRwFlag = await agentMutateLaneTable(rootKv, {
+   laneId: apiLaneId,
+   action: 'set-flag',
+   table: 'rw_no_flag_api',
+   rowId: row2.id,
+   column: 'item',
+   flag: 'unknown',
+  })
+  assert.equal(blockedRwFlag.ok, false)
+
+  // view.navigate-to-cell pins filtered-out row and applies highlight
+  await oDv['clear-pinned-rows'](itemsTbl.id)
+  const st = await oDv['ensure-table-views-state'](itemsTbl)
+  st.workingFilters = [{ id: 'f1', columnId: nameCol.id, operator: 'is', value: 'Beta' }]
+  await oDv['render-grid']()
+  assert.equal(oDv['grid-rows'].length, 1)
+  assert.equal(oDv['grid-rows'][0].row.id, row2.id)
+
+  const navOk = await oDv['navigate-to-cell'](itemsTbl.id, row1.id, qtyCol.id)
+  assert.equal(navOk, true)
+  assert.equal(oDv['grid-rows'].length, 2)
+  assert.match(oDv['grid-rows'][0].cells[1].td.className, /lane-data-td--highlighted/)
+  await oDv['clear-cell-highlight']()
+  assert.doesNotMatch(oDv['grid-rows'][0].cells[1].td.className, /lane-data-td--highlighted/)
  }
  finally {
   globalThis.fetch = origFetch

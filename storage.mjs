@@ -24,6 +24,7 @@ import {
  DEFAULT_MINIMAP_SCALE,
  DEFAULT_TABLE_VIEW_ID,
  TABLE_IMPORT_MODES,
+ canSetCellFlag,
  coerceDataValue,
  defaultDataValue,
  formatTimestampWithZone,
@@ -667,25 +668,37 @@ export function serializeTableRow(row) {
  return JSON.stringify(payload)
 }
 
-function resolveTableMutationTarget(laneId, tableOrId) {
+function resolveTableMutationTarget(laneId, tableOrId, { forCellFlag = false } = {}) {
  if (typeof tableOrId === 'string') {
   return {
    allowed: Boolean(tableOrId),
    targetLaneId: laneId,
    targetTableId: tableOrId,
    isRemote: false,
+   flagOnly: false,
   }
  }
  if (!tableOrId || typeof tableOrId !== 'object' || !tableOrId.id) {
-  return { allowed: false, targetLaneId: '', targetTableId: '', isRemote: false }
+  return { allowed: false, targetLaneId: '', targetTableId: '', isRemote: false, flagOnly: false }
  }
  if (isRemoteTable(tableOrId)) {
-  if (isReadOnlyRemoteTable(tableOrId)) {
+  const isReadOnly = isReadOnlyRemoteTable(tableOrId)
+  if (forCellFlag) {
+   return {
+    allowed: canSetCellFlag(tableOrId),
+    targetLaneId: tableOrId.remote.laneId,
+    targetTableId: tableOrId.remote.tableId,
+    isRemote: true,
+    flagOnly: isReadOnly,
+   }
+  }
+  if (isReadOnly) {
    return {
     allowed: false,
     targetLaneId: tableOrId.remote.laneId,
     targetTableId: tableOrId.remote.tableId,
     isRemote: true,
+    flagOnly: false,
    }
   }
   return {
@@ -693,6 +706,7 @@ function resolveTableMutationTarget(laneId, tableOrId) {
    targetLaneId: tableOrId.remote.laneId,
    targetTableId: tableOrId.remote.tableId,
    isRemote: true,
+   flagOnly: false,
   }
  }
  return {
@@ -700,6 +714,7 @@ function resolveTableMutationTarget(laneId, tableOrId) {
   targetLaneId: laneId,
   targetTableId: String(tableOrId.id),
   isRemote: false,
+  flagOnly: false,
  }
 }
 
@@ -1000,6 +1015,9 @@ export async function loadLaneTables(rootKv, laneData, laneId, options = {}) {
    if (remote.customName) {
     hydratedRemote.customName = true
    }
+   if (typeof remote.allowSetCellFlag === 'boolean') {
+    hydratedRemote.allowSetCellFlag = remote.allowSetCellFlag
+   }
    out.push({
     id: entry.schema.id,
     name: localName,
@@ -1077,6 +1095,31 @@ export async function saveTableRow(rootKv, laneData, laneId, tableOrId, row) {
  }
  const { kv } = resolveLaneStorage(rootKv, laneData, laneId)
  await kvSetChunked(kv, tableRowKey(target.targetLaneId, target.targetTableId, row.id), serializeTableRow(row))
+}
+
+export async function saveTableRowFlags(rootKv, laneData, laneId, tableOrId, row) {
+ const target = resolveTableMutationTarget(laneId, tableOrId, { forCellFlag: true })
+ if (!target.allowed || !row || !row.id) {
+  return { ok: false, saved: false }
+ }
+ const { kv } = resolveLaneStorage(rootKv, laneData, laneId)
+ const key = tableRowKey(target.targetLaneId, target.targetTableId, row.id)
+ const nextFlags = normalizeRowFlags(row.flags)
+ if (target.flagOnly) {
+  const existingRaw = await kvGetChunked(kv, key)
+  const existing = parseJsonObject(existingRaw)
+  const mergedRow = {
+   id: String(row.id),
+   values: existing && existing.values && typeof existing.values === 'object' ? existing.values : (row.values || {}),
+  }
+  if (Object.keys(nextFlags).length > 0) {
+   mergedRow.flags = nextFlags
+  }
+  await kvSetChunked(kv, key, serializeTableRow(mergedRow))
+  return { ok: true, saved: true }
+ }
+ await kvSetChunked(kv, key, serializeTableRow(row))
+ return { ok: true, saved: true }
 }
 
 export async function addTableRow(rootKv, laneData, laneId, tableOrId, row, allRowIds) {
@@ -2247,6 +2290,65 @@ export function sessionPackagesBase(sessionId) {
  return `sessions#${encodeKeySegment(sessionId)}/packages`
 }
 
+export function sessionCollectionKey(sessionId) {
+ return `sessions#${encodeKeySegment(sessionId)}/collection`
+}
+
+export function buildCollectionEntryId(item) {
+ if (!item || typeof item !== 'object') {
+  return ''
+ }
+ const laneId = item.laneId === null || item.laneId === undefined ? '' : String(item.laneId).trim()
+ const tableId = item.tableId === null || item.tableId === undefined ? '' : String(item.tableId).trim()
+ const rowId = item.rowId === null || item.rowId === undefined ? '' : String(item.rowId).trim()
+ const colId = item.colId === null || item.colId === undefined ? '' : String(item.colId).trim()
+ if (!laneId || !tableId || !rowId || !colId) {
+  return ''
+ }
+ return `${laneId}:${tableId}:${rowId}:${colId}`
+}
+
+export function normalizeSessionCollection(raw) {
+ const list = Array.isArray(raw) ? raw : []
+ const out = []
+ const seen = new Set()
+ for (const item of list) {
+  if (!item || typeof item !== 'object') {
+   continue
+  }
+  const laneId = item.laneId === null || item.laneId === undefined ? '' : String(item.laneId).trim()
+  const tableId = item.tableId === null || item.tableId === undefined ? '' : String(item.tableId).trim()
+  const rowId = item.rowId === null || item.rowId === undefined ? '' : String(item.rowId).trim()
+  const colId = item.colId === null || item.colId === undefined ? '' : String(item.colId).trim()
+  if (!laneId || !tableId || !rowId || !colId) {
+   continue
+  }
+  const id = buildCollectionEntryId({ laneId, tableId, rowId, colId })
+  if (!id || seen.has(id)) {
+   continue
+  }
+  seen.add(id)
+  const rawRowNum = Number(item.rowNumber)
+  const rowNumber = Number.isInteger(rawRowNum) && rawRowNum > 0 ? rawRowNum : null
+  out.push({
+   id,
+   laneId,
+   laneTitle: item.laneTitle === null || item.laneTitle === undefined ? '' : String(item.laneTitle),
+   packageId: item.packageId === null || item.packageId === undefined ? '' : String(item.packageId).trim(),
+   tableId,
+   tableName: item.tableName === null || item.tableName === undefined ? '' : String(item.tableName),
+   rowId,
+   rowNumber,
+   colId,
+   colName: item.colName === null || item.colName === undefined ? '' : String(item.colName),
+   valuePreview: item.valuePreview === null || item.valuePreview === undefined ? '' : String(item.valuePreview),
+   ghost: item.ghost === true,
+   collectedAt: item.collectedAt ? String(item.collectedAt) : null,
+  })
+ }
+ return out
+}
+
 async function addSessionToPackageIndex(rootKv, packageId, sessionId) {
  const cleanPkg = String(packageId || '').trim()
  const cleanSess = String(sessionId || '').trim()
@@ -2388,6 +2490,51 @@ async function writeSessionMeta(registryKv, sessionKv, sessionId, meta) {
  if (sessionKv && sessionKv !== registryKv) {
   await kvSetChunked(sessionKv, key, payload)
  }
+}
+
+async function readSessionCollectionFromKvs(registryKv, sessionKv, sessionId) {
+ const key = sessionCollectionKey(sessionId)
+ const primaryKv = sessionKv || registryKv
+ if (!primaryKv) {
+  return []
+ }
+ let raw = await kvGetChunked(primaryKv, key)
+ if (isMissingValue(raw) && registryKv && registryKv !== primaryKv) {
+  raw = await kvGetChunked(registryKv, key)
+ }
+ if (isMissingValue(raw)) {
+  return []
+ }
+ try {
+  const parsed = JSON.parse(raw)
+  return normalizeSessionCollection(parsed)
+ }
+ catch {
+  return []
+ }
+}
+
+async function writeSessionCollectionToKvs(registryKv, sessionKv, sessionId, collection) {
+ const normalized = normalizeSessionCollection(collection)
+ const key = sessionCollectionKey(sessionId)
+ const targetKv = sessionKv || registryKv
+ if (targetKv) {
+  if (normalized.length === 0) {
+   await kvDeleteChunked(targetKv, key)
+  }
+  else {
+   await kvSetChunked(targetKv, key, JSON.stringify(normalized))
+  }
+ }
+ if (registryKv && registryKv !== targetKv) {
+  if (normalized.length === 0) {
+   await kvDeleteChunked(registryKv, key)
+  }
+  else {
+   await kvSetChunked(registryKv, key, JSON.stringify(normalized))
+  }
+ }
+ return normalized
 }
 
 export async function listPackageSessions(rootKv, packageId) {
@@ -2738,6 +2885,9 @@ async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', op
  const nextSessionIds = normalizeSessionLinkIds(meta.nextSessionIds, cleanId)
  const tableDisplayOptions = normalizeSessionTableDisplayOptions(meta.tableDisplayOptions)
  const settings = normalizeSessionSettings(meta.settings)
+ const collection = opts && opts.collection !== undefined
+  ? normalizeSessionCollection(opts.collection)
+  : await readSessionCollectionFromKvs(registryKv, sessionKv, cleanId)
 
  let activePackageId = typeof meta.activePackageId === 'string' && validIds.includes(meta.activePackageId)
   ? meta.activePackageId
@@ -2782,6 +2932,7 @@ async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', op
   nextSessionIds,
   tableDisplayOptions,
   settings,
+  collection,
   openPackageIds: validIds,
   openPackages,
   activePackageId,
@@ -2886,6 +3037,7 @@ async function buildSessionState(rootKv, win, browserSessionId, activeSessionId,
   nextSessionIds: loaded.nextSessionIds,
   tableDisplayOptions: loaded.tableDisplayOptions,
   settings: loaded.settings,
+  collection: loaded.collection,
   openPackageIds: effectiveOpenPackageIds,
   openPackages: effectiveOpenPackages,
   activePackageId: effectiveActivePackageId,
@@ -3062,6 +3214,25 @@ export async function setSessionSettings(rootKv, win, sessionId, patch = {}) {
  }
 }
 
+/**
+ * Updates and persists the session's collected cell bookmarks immediately without altering version or draft state.
+ */
+export async function setSessionCollection(rootKv, win, sessionId, collection) {
+ const cleanId = String(sessionId || '').trim()
+ if (!cleanId) {
+  return { ok: false, error: 'Session ID is required', collection: [] }
+ }
+ const registryKv = resolveRegistryKv(rootKv)
+ const loaded = await loadOrCreateSessionRecord(rootKv, cleanId)
+ const sessionKv = resolveSessionKv(rootKv, loaded.meta.dataDir)
+ const normalized = await writeSessionCollectionToKvs(registryKv, sessionKv, cleanId, collection)
+ return {
+  ok: true,
+  collection: normalized,
+  meta: loaded.meta,
+ }
+}
+
 export async function resolveSessionLinks(rootKv, win, sessionIds, excludeSessionId = '') {
  const cleanIds = normalizeSessionLinkIds(sessionIds, excludeSessionId)
  if (cleanIds.length === 0) {
@@ -3209,6 +3380,9 @@ export async function saveSessionVersion(rootKv, win, sessionId, opts = {}) {
   await mapConcurrent(removedPkgs, CONCURRENCY_LIMIT, pid => removeSessionFromPackageIndex(sessionKv, pid, cleanId))
  }
  await writeSessionMeta(registryKv, sessionKv, cleanId, nextMeta)
+ if (opts.collection !== undefined) {
+  await writeSessionCollectionToKvs(registryKv, sessionKv, cleanId, opts.collection)
+ }
  const refreshed = await loadOrCreateSessionRecord(rootKv, cleanId)
  const { local } = getWebStoragePair(win)
  const recentSessions = writeRecentSession(
@@ -3325,6 +3499,12 @@ export async function forkSession(rootKv, win, sourceSessionId, opts = {}) {
   updatedAt: now,
  }
  await writeSessionMeta(registryKv, targetSessionKv, nextId, meta)
+ const nextCollection = opts && opts.collection !== undefined
+  ? normalizeSessionCollection(opts.collection)
+  : (srcLoaded ? normalizeSessionCollection(srcLoaded.collection) : [])
+ if (nextCollection.length > 0) {
+  await writeSessionCollectionToKvs(registryKv, targetSessionKv, nextId, nextCollection)
+ }
  if (targetSessionKv) {
   await writePagedIds(targetSessionKv, sessionPackagesBase(nextId), openPackageIds)
   await mapConcurrent(openPackageIds, CONCURRENCY_LIMIT, pid => addSessionToPackageIndex(targetSessionKv, pid, nextId))

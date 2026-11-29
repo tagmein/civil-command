@@ -3342,6 +3342,9 @@ export function normalizeTableRemoteSpec(raw, { includeRuntimeStatus = false } =
  if (raw.customName === true) {
   out.customName = true
  }
+ if (typeof raw.allowSetCellFlag === 'boolean') {
+  out.allowSetCellFlag = raw.allowSetCellFlag
+ }
  if (includeRuntimeStatus) {
   if (typeof raw.missing === 'boolean') {
    out.missing = raw.missing
@@ -3371,6 +3374,22 @@ export function isReadOnlyRemoteTable(table) {
   isRemoteTable(table) &&
   (table.remote.mode !== 'read-write' || table.remote.missing === true || table.remote.accessDenied === true)
  )
+}
+
+export function canSetCellFlag(table) {
+ if (!table || typeof table !== 'object') {
+  return false
+ }
+ if (!isRemoteTable(table)) {
+  return true
+ }
+ if (table.remote.missing === true || table.remote.accessDenied === true) {
+  return false
+ }
+ if (typeof table.remote.allowSetCellFlag === 'boolean') {
+  return table.remote.allowSetCellFlag
+ }
+ return table.remote.mode === 'read-write'
 }
 
 export const DEFAULT_FIXED_DECIMALS = 2
