@@ -29,6 +29,9 @@
   { popup-empty-el null }
   { popup-errors-el null }
   { popup-popin-btn null }
+  { popup-persistent false }
+  { popup-close-timer null }
+  { popout-origin-el null }
  ]
 
  ; to view.get-title (
@@ -118,7 +121,7 @@
   { true : !container.appendChild $root-el }
  ]
 
- ; assign $view { element $root-el } { bar-el $bar-el } { address-el $address-el } { count-el $count-el } { reload-btn $reload-btn } { popout-btn $popout-btn } { floating-el $floating-el } { attach-btn $attach-btn } { viewport-el $viewport-el } { loading-el $loading-el } { empty-el $empty-el } { errors-el $errors-el }
+ ; assign $view { element $root-el } { bar-el $bar-el } { address-el $address-el } { count-el $count-el } { reload-btn $reload-btn } { popout-btn $popout-btn } { popout-origin-el $popout-btn } { floating-el $floating-el } { attach-btn $attach-btn } { viewport-el $viewport-el } { loading-el $loading-el } { empty-el $empty-el } { errors-el $errors-el }
 
  ; to clear-dom-container (
   -- Clears child DOM nodes from a container element
@@ -179,31 +182,57 @@
   ]
  )
 
- ; to view.has-live-popup (
-  -- Checks whether the floating output window is currently open and cleans up if it was closed externally
+ ; to view.is-popup-window-open (
+  -- Checks whether the popped-out app window (or legacy floating window) is still open
   [ match
    { $view.popup-window (
     [ match
-     { [ propertyIs true view.popup-window.closed ] (
-      !dispose-popup-host
-      ; set null view.popup-window
-      ; set null view.popup-doc
-      ; set null view.popup-viewport-el
-      ; set null view.popup-empty-el
-      ; set null view.popup-errors-el
-      ; set null view.popup-popin-btn
-      ; set false view.is-floating
-      false
-     ) }
-     { true (
-      ; set true view.is-floating
-      true
-     ) }
+     { [ propertyIs true view.popup-window.closed ] : false }
+     { true : true }
     ]
+   ) }
+   { true : false }
+  ]
+ )
+
+ ; to view.has-live-popup (
+  -- Checks whether a legacy in-parent sandboxed floating host is live; persistent app windows render on their own page
+  ; to is-open !view.is-popup-window-open
+  [ match
+   { [ and { $is-open } { $view.popup-host } ] (
+    ; set true view.is-floating
+    true
    ) }
    { true (
     ; set false view.is-floating
     false
+   ) }
+  ]
+ )
+
+ ; to view.stop-popup-watcher (
+  -- Stops polling the popped-out app window for closure
+  [ match
+   { $view.popup-close-timer (
+    ; to timer $view.popup-close-timer
+    ; set null view.popup-close-timer
+    [ match { $window.clearInterval : !window.clearInterval $timer } ]
+   ) }
+  ]
+ )
+
+ ; to view.watch-popup (
+  -- Polls for the standalone app window closing, then restores the inline output and opener focus
+  ; to watch (
+   ; to is-open !view.is-popup-window-open
+   [ match
+    { [ propertyIs false is-open ] : !view.on-popup-closed }
+   ]
+  )
+  [ match
+   { $window.setInterval (
+    ; to timer !window.setInterval $watch 500
+    ; set $timer view.popup-close-timer
    ) }
   ]
  )
@@ -461,6 +490,7 @@
   { setClockShowSeconds $output-set-clock-show-seconds }
   { fetch $output-fetch }
  ]
+ ; set $extra-env view.extra-env
 
  ; to inline-host [ match
   { $createSandboxedOutputHost (
@@ -507,11 +537,13 @@
  )
 
  ; to view.sync-visibility (
-  -- Updates output browser visibility based on packet count, floating popup state, loading state, and View-tab always-visible mode
+  -- Updates output browser visibility based on packet count, detached/persistent app state, legacy floating popup state, loading state, and View-tab mode
   ; to is-floating !view.has-live-popup
+  ; to detached [ match { $view.popup-persistent : true } { true : false } ]
   ; to has-packets [ propertyIsGreaterThan 0 view.packets.length ]
   ; to show-loading [ and { [ propertyIs true view.is-loading ] } { [ propertyIs false has-packets ] } ]
   ; to show [ match
+   { $detached : true }
    { $is-floating : true }
    { [ propertyIs true view.suppressed ] : false }
    { $has-packets : true }
@@ -520,11 +552,11 @@
   ]
   ; set [ ternary $show false true ] root-el.hidden
   ; set [ ternary $is-floating false true ] floating-el.hidden
-  ; set [ ternary $is-floating true false ] popout-btn.hidden
-  ; set [ ternary $is-floating true [ ternary $has-packets false true ] ] viewport-el.hidden
-  ; set [ ternary $is-floating true [ ternary $show-loading false true ] ] loading-el.hidden
+  ; set [ ternary $detached true [ ternary $is-floating true false ] ] popout-btn.hidden
+  ; set [ ternary $detached true [ ternary $is-floating true [ ternary $has-packets false true ] ] ] viewport-el.hidden
+  ; set [ ternary $detached true [ ternary $is-floating true [ ternary $show-loading false true ] ] ] loading-el.hidden
   ; to empty-hide [ match { $has-packets : true } { $show-loading : true } { true : false } ]
-  ; set [ ternary $is-floating true $empty-hide ] empty-el.hidden
+  ; set [ ternary $detached true [ ternary $is-floating true $empty-hide ] ] empty-el.hidden
   [ match
    { $is-floating (
     [ match
@@ -538,7 +570,9 @@
     ]
    ) }
   ]
-  ; set [ ternary $view.always-visible 'lane-output lane-output--view' lane-output ] root-el.className
+  ; to base-class [ ternary $view.always-visible 'lane-output lane-output--view' lane-output ]
+  ; to class-suffix [ ternary $detached ' lane-output--detached' '' ]
+  ; set [ ; add $base-class $class-suffix ] root-el.className
  )
 
  ; to view.set-loading (
@@ -684,55 +718,82 @@
  )
 
  ; to view.on-popup-closed (
-  -- Recalls output back to the lane when the floating window is closed
+  -- Recalls output back to the lane when a floating window or standalone app window is closed, restoring focus to the popout origin
+  !view.stop-popup-watcher
   !dispose-popup-host
+  ; to origin $view.popout-origin-el
   ; set null view.popup-window
   ; set null view.popup-doc
   ; set null view.popup-viewport-el
   ; set null view.popup-empty-el
   ; set null view.popup-errors-el
   ; set null view.popup-popin-btn
+  ; set null view.popout-origin-el
+  ; set false view.popup-persistent
   ; set false view.is-floating
   !view.sync-visibility
   !view.render $view.packets
+  [ match
+   { $origin (
+    ; to connected [ match { [ propertyIs false origin.isConnected ] : false } { true : true } ]
+    [ match
+     { [ and $connected $origin.focus ] : !origin.focus }
+    ]
+   ) }
+  ]
  )
 
  ; to view.popin (
   -- Closes the floating output window and recalls the sandboxed output back into the lane
   ; to old-win $view.popup-window
-  !dispose-popup-host
-  ; set null view.popup-window
-  ; set null view.popup-doc
-  ; set null view.popup-viewport-el
-  ; set null view.popup-empty-el
-  ; set null view.popup-errors-el
-  ; set null view.popup-popin-btn
-  ; set false view.is-floating
+  ; to is-open !view.is-popup-window-open
   [ match
-   { $old-win (
-    ; to is-closed [ propertyIs true old-win.closed ]
-    ; condition { propertyIs false is-closed } (
-     [ match
-      { $old-win.close : !old-win.close }
-     ]
-    )
-   ) }
+   { [ and $is-open $old-win.close ] : !old-win.close }
   ]
-  !view.sync-visibility
-  !view.render $view.packets
+  !view.on-popup-closed
  )
 
  ; to view.popout (
-  -- Floats the lane output app in a new window hosting its own <iframe sandbox="allow-scripts"> and top-right pop-in button
-  ; to already-live !view.has-live-popup
+  -- Opens a persistent standalone app URL in a real browser window, falling back to an in-parent floating sandboxed host when app routes are unavailable
+  ; to already-open !view.is-popup-window-open
   [ match
-   { $already-live (
+   { $already-open (
     [ match
      { $view.popup-window.focus : !view.popup-window.focus }
     ]
     $view.popup-window
    ) }
    { true (
+    ; to app-route-url [ match
+     { [ and $formatLaneAppRoute $lane.id ] (
+      ; to app-session-id [ match { $lane-control.session-id : $lane-control.session-id } { true : '' } ]
+      !formatLaneAppRoute $lane.id $app-session-id
+     ) }
+     { true : null }
+    ]
+    [ match
+     { $app-route-url (
+      ; to origin [ match { $view.popout-btn : $view.popout-btn } { true : null } ]
+      ; to win-name ; add 'cc-lane-app-' $lane.id
+      ; to popup-win [ match
+       { $window.open : !window.open $app-route-url $win-name 'popup=yes,width=980,height=720' }
+       { true : null }
+      ]
+      [ match
+       { $popup-win (
+        !dispose-popup-host
+        ; assign $view { popup-host null } { popup-window $popup-win } { popup-doc null } { popup-viewport-el null } { popup-loading-el null } { popup-empty-el null } { popup-errors-el null } { popup-popin-btn null } { popout-origin-el $origin } { popup-persistent true } { is-floating true }
+        [ match
+         { $popup-win.focus : !popup-win.focus }
+        ]
+        !view.watch-popup
+        !view.sync-visibility
+        $popup-win
+       ) }
+       { true : null }
+      ]
+     ) }
+     { true (
     ; to popup-win [ match
      { $window.open : !window.open '' '_blank' 'popup=yes,width=980,height=720' }
      { true : null }
@@ -829,13 +890,16 @@
      ) }
      { true : null }
     ]
+     ) }
+    ]
    ) }
   ]
  )
 
  ; to view.dispose (
-  -- Disposes active sandboxed output iframes and closes any floating output window
+  -- Disposes active sandboxed output iframes and closes any floating or standalone output window
   ; to old-win $view.popup-window
+  !view.stop-popup-watcher
   !dispose-popup-host
   ; set null view.popup-window
   ; set null view.popup-doc
@@ -843,6 +907,8 @@
   ; set null view.popup-empty-el
   ; set null view.popup-errors-el
   ; set null view.popup-popin-btn
+  ; set null view.popout-origin-el
+  ; set false view.popup-persistent
   ; set false view.is-floating
   [ match
    { $old-win (

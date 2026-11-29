@@ -2926,8 +2926,76 @@ function parseTabAndSubroute(rawTab) {
  return { tab: normalizeLaneTab(safeDecodeURIComponent(raw)), subroute: '' }
 }
 
+// Dot-prefixed URL segments are a reserved route namespace owned by the app router
+// (see parseLaneAppRoute and the SPA fallback in start). Lane IDs are never dot-prefixed.
+export function parseReservedRouteSegment(segment) {
+ if (typeof segment !== 'string' || segment.length === 0) {
+  return null
+ }
+ const decoded = safeDecodeURIComponent(segment)
+ const match = /^(\.+)(.*)$/.exec(decoded)
+ if (!match) {
+  return null
+ }
+ return { depth: match[1].length, name: match[2], segment: decoded }
+}
+
+function readAppQueryParam(pathname, key) {
+ if (typeof pathname !== 'string') {
+  return ''
+ }
+ const queryStart = pathname.indexOf('?')
+ if (queryStart === -1) {
+  return ''
+ }
+ const query = pathname.slice(queryStart + 1).split('#')[0]
+ const pattern = new RegExp(`(?:^|&)${key}=([^&#]*)`)
+ const match = pattern.exec(query)
+ if (!match) {
+  return ''
+ }
+ return safeDecodeURIComponent(match[1].replace(/\+/g, ' '))
+}
+
+export function parseLaneAppRoute(pathname) {
+ if (typeof pathname !== 'string' || pathname.length === 0) {
+  return null
+ }
+ const clean = pathname.split('?')[0].split('#')[0]
+ const segments = clean.split('/').filter(Boolean)
+ if (segments.length < 2) {
+  return null
+ }
+ const reserved = parseReservedRouteSegment(segments[0])
+ if (!reserved || reserved.depth !== 1 || reserved.name !== 'app') {
+  return null
+ }
+ const lane = parseLaneRouteSegment(segments[1])
+ if (!lane) {
+  return null
+ }
+ return {
+  laneId: lane.id,
+  tab: 'view',
+  sessionId: readAppQueryParam(pathname, 'session'),
+ }
+}
+
+export function formatLaneAppRoute(laneId, sessionId = '') {
+ const id = typeof laneId === 'string' ? laneId.trim() : ''
+ if (id.length === 0) {
+  return '/.app'
+ }
+ const session = typeof sessionId === 'string' ? sessionId.trim() : ''
+ const suffix = session.length > 0 ? `?session=${encodeURIComponent(session)}` : ''
+ return `/.app/${formatLaneRouteSegment(id)}${suffix}`
+}
+
 export function parseLaneRouteSegment(segment) {
  if (typeof segment !== 'string' || segment.length === 0) {
+  return null
+ }
+ if (parseReservedRouteSegment(segment)) {
   return null
  }
  const semiIdx = segment.lastIndexOf(';')
@@ -2968,6 +3036,11 @@ export function parseLaneRoutes(pathname) {
  }
  const clean = pathname.split('?')[0].split('#')[0]
  const segments = clean.split('/').filter(Boolean)
+ // The whole dot namespace is reserved for app routes; never treat any of its
+ // path segments as workspace lane IDs.
+ if (segments.some(seg => parseReservedRouteSegment(seg))) {
+  return []
+ }
  const routes = []
  for (const seg of segments) {
   const parsed = parseLaneRouteSegment(seg)

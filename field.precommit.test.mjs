@@ -21,6 +21,7 @@ import {
  DATA_RUNTIME_ENV,
  DEFAULT_LANE_TRIGGER_RULES,
  DEFAULT_PACKAGE_ID,
+ OUTPUT_RPC_METHODS,
  PRIMITIVE_TYPES,
  SECRET_MASK,
  SESSION_TOKEN_HEADER,
@@ -488,6 +489,22 @@ async function createAppIntegrationHarness() {
    return proxy.handleDataProxyRequest(req, res)
   }
 
+  // Mirror start's reserved dot-namespace routing: app URLs serve the app shell
+  // before the traversal guard can reject them; .well-known stays filesystem-owned.
+  const reqSegments = reqPathname.split('/').filter(Boolean)
+  const isWellKnown = reqSegments[0] === '.well-known'
+  if (!isWellKnown && reqSegments.some(seg => seg.startsWith('.'))) {
+   return fsSync.readFile(indexHtmlPath, (err, buf) => {
+    if (err) {
+     res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+     res.end('Not found')
+     return
+    }
+    res.writeHead(200, { 'Content-Type': STATIC_MIME_TYPES['.html'] || 'text/html; charset=utf-8' })
+    res.end(buf)
+   })
+  }
+
   const cleanRel = reqPathname === '/' ? '/index.html' : reqPathname
   const filePath = path.resolve(REPO_DIR, '.' + cleanRel)
   if (
@@ -554,11 +571,12 @@ async function createAppIntegrationHarness() {
   const consoleLogs = []
   let uuidSeq = 0
 
+  const queryIdx = pathname.indexOf('?')
   const mockLocation = {
    origin: appOrigin,
    href: `${appOrigin}${pathname}`,
-   pathname,
-   search: '',
+   pathname: queryIdx === -1 ? pathname : pathname.slice(0, queryIdx),
+   search: queryIdx === -1 ? '' : pathname.slice(queryIdx),
    hash: '',
   }
 
@@ -776,6 +794,11 @@ test('Pre-commit 1/6: App shell, sw.js precache manifest, index.html module bind
   assert.equal(swResp.status, 200)
   assert.equal(swResp.headers.get('cache-control'), 'no-cache')
 
+  // Dot-prefixed app routes are app-shell navigations, not traversal-blocked filesystem paths
+  const appRouteResp = await fetch(`${harness.appOrigin}/.app/lane-1?session=session-1`)
+  assert.equal(appRouteResp.status, 200)
+  assert.match(await appRouteResp.text(), /cc-app-mode/)
+
   // Every ESM import inside index.html resolves cleanly on its target module
   const scriptMatch = /<script type="module">([\s\S]*?)<\/script>/.exec(indexHtml)
   assert.ok(scriptMatch, 'index.html should include module bootstrap script')
@@ -948,6 +971,35 @@ test('Pre-commit 3/6: Custom dataDir session persistence, cold reload on /<lane>
   assert.equal(coldLedger.notebook['active-tab'], 'view')
   assert.equal(coldLedger.notebook['output-view'].element.hidden, false)
   assert.match(coldLedger.notebook['output-view']['inline-host'].debugOutputEl.children[0].textContent, /1576\.87/)
+
+  // The same lane opens standalone at its persistent dot-namespaced app URL
+  const appTab = await harness.bootBrowserTab({ pathname: `/.app/${ledger.id}?session=${westId}`, localStorage: sharedLocalStorage })
+  assert.deepEqual(harness.unexpectedHttpErrors(), [])
+  assert.deepEqual(appTab.consoleErrors, [])
+  assert.deepEqual(appTab.consoleWarnings, [])
+  assert.equal(appTab.lc['app-mode'], true)
+  assert.equal(appTab.lc['app-lane-id'], ledger.id)
+  assert.equal(appTab.lc['app-session-id'], westId)
+  assert.equal(appTab.lc['session-id'], westId)
+  assert.match(appTab.mockDocument.documentElement.className, /cc-app-mode/)
+  assert.equal(appTab.lanes.length, 1)
+  const appLane = appTab.lanes[0]
+  await appLane.notebook['when-idle']()
+  assert.equal(appLane.id, ledger.id)
+  assert.equal(appLane.notebook['active-tab'], 'view')
+  assert.match(appLane.notebook['output-view']['inline-host'].debugOutputEl.children[0].textContent, /1576\.87/)
+  assert.deepEqual(
+   Object.keys(appLane.notebook['output-view']['extra-env']).sort(),
+   [...OUTPUT_RPC_METHODS].sort(),
+  )
+  assert.equal(appTab.mockLocation.pathname, `/.app/${ledger.id}`)
+  assert.equal(appTab.mockLocation.search, `?session=${westId}`)
+  const appHref = appTab.mockLocation.href
+  await appTab.lc['update-url']()
+  assert.equal(appTab.mockLocation.href, appHref)
+  assert.equal(appTab.mockLocation.pathname, `/.app/${ledger.id}`)
+  assert.equal(appTab.mockLocation.search, `?session=${westId}`)
+  assert.ok(appTab.mockDocument.body.children.some(el => el.className === 'cc-app-return'))
 
   // Verify global deploy#* registry reads occurred and all succeeded (zero 403s)
   const deployReads = harness.httpLog.filter(e => e.url.includes('deploy%23'))
