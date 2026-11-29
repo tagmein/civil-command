@@ -436,6 +436,11 @@
  ; assign $cell-menu-meta-el { className lane-data-cell-menu-meta } { textContent '' }
  !cell-menu-header.appendChild $cell-menu-title-el
  !cell-menu-header.appendChild $cell-menu-meta-el
+
+ ; to cell-flag-section !document.createElement div
+ ; set lane-data-cell-menu-section cell-flag-section.className
+ ; to cell-flag-section-label !document.createElement div
+ ; assign $cell-flag-section-label { className lane-data-cell-menu-section-label } { textContent 'Cell flag' }
  ; to cell-menu-options-el !document.createElement div
  ; set lane-data-cell-menu-options cell-menu-options-el.className
  ; to build-cell-menu-option (
@@ -482,8 +487,53 @@
  ; to cell-flag-unknown-btn $cell-flag-unknown-opt.btn
  ; to cell-flag-incorrect-btn $cell-flag-incorrect-opt.btn
  ; to cell-menu-options-list { $cell-flag-none-opt $cell-flag-unknown-opt $cell-flag-incorrect-opt }
+ !cell-flag-section.appendChild $cell-flag-section-label
+ !cell-flag-section.appendChild $cell-menu-options-el
+
+ ; to cell-menu-divider !document.createElement div
+ ; set lane-data-cell-menu-divider cell-menu-divider.className
+
+ ; to cell-collect-section !document.createElement div
+ ; set lane-data-cell-menu-section cell-collect-section.className
+ ; to cell-collect-section-label !document.createElement div
+ ; assign $cell-collect-section-label { className lane-data-cell-menu-section-label } { textContent Collect }
+ ; to cell-collect-options-el !document.createElement div
+ ; set lane-data-cell-menu-options cell-collect-options-el.className
+ ; to cell-collect-btn !document.createElement button
+ ; assign $cell-collect-btn { type button } { className lane-data-cell-menu-item }
+ !cell-collect-btn.setAttribute role menuitem
+ !cell-collect-btn.setAttribute aria-checked 'false'
+ ; to cell-collect-swatch !document.createElement span
+ ; assign $cell-collect-swatch { className 'lane-data-cell-menu-swatch lane-data-cell-menu-swatch--collect' } { textContent '+' }
+ ; to cell-collect-body !document.createElement span
+ ; set lane-data-cell-menu-item-body cell-collect-body.className
+ ; to cell-collect-top !document.createElement span
+ ; set lane-data-cell-menu-item-top cell-collect-top.className
+ ; to cell-collect-label-el !document.createElement span
+ ; assign $cell-collect-label-el { className lane-data-cell-menu-item-label } { textContent Collect }
+ ; to cell-collect-check-el !document.createElement span
+ ; assign $cell-collect-check-el { className lane-data-cell-menu-check } { textContent '✓' } { hidden true }
+ ; to cell-collect-desc-el !document.createElement span
+ ; assign $cell-collect-desc-el { className lane-data-cell-menu-item-desc } { textContent 'Bookmark this cell in the sidebar Collection' }
+ !cell-collect-top.appendChild $cell-collect-label-el
+ !cell-collect-top.appendChild $cell-collect-check-el
+ !cell-collect-body.appendChild $cell-collect-top
+ !cell-collect-body.appendChild $cell-collect-desc-el
+ !cell-collect-btn.appendChild $cell-collect-swatch
+ !cell-collect-btn.appendChild $cell-collect-body
+ !cell-collect-btn.addEventListener click (
+  ; to { ev } $argv
+  [ match { $ev.stopPropagation : !ev.stopPropagation } ]
+  !view.toggle-collect-cell $view.cell-menu-state.tbl $view.cell-menu-state.row $view.cell-menu-state.row-num $view.cell-menu-state.col
+ )
+ !cell-collect-options-el.appendChild $cell-collect-btn
+ !cell-collect-section.appendChild $cell-collect-section-label
+ !cell-collect-section.appendChild $cell-collect-options-el
+
  !cell-menu.appendChild $cell-menu-header
- !cell-menu.appendChild $cell-menu-options-el
+ !cell-menu.appendChild $cell-flag-section
+ !cell-menu.appendChild $cell-menu-divider
+ !cell-menu.appendChild $cell-collect-section
 
  !rows-section.appendChild $rows-header
  !rows-section.appendChild $grid-wrap
@@ -527,7 +577,7 @@
  !root-el.appendChild $active-el
  !container.appendChild $root-el
 
- ; assign $view { element $root-el } { bar-el $bar-el } { tabs-el $tabs-el } { bar-actions-el $bar-actions-el } { add-table-btn $add-table-btn } { import-table-btn $import-table-btn } { loading-el $loading-el } { empty-el $empty-el } { active-el $active-el } { remote-bar-el $remote-bar-el } { remote-mode-badge $remote-mode-badge } { remote-jump-btn $remote-jump-btn } { remote-status-el $remote-status-el } { remote-edit-btn $remote-edit-btn } { table-header-el $table-header-el } { view-wrap $view-wrap } { view-btn $view-btn } { view-name-el $view-name-el } { view-count-badge $view-count-badge } { view-dirty-badge $view-dirty-badge } { view-menu $view-menu } { view-default-status $view-default-status } { view-title-btn $view-title-btn } { view-title-text $view-title-text } { view-rename-row $view-rename-row } { view-rename-input $view-rename-input } { view-rename-btn $view-rename-btn } { view-rename-cancel-btn $view-rename-cancel-btn } { view-draft-row $view-draft-row } { view-save-btn $view-save-btn } { view-fork-btn $view-fork-btn } { view-abandon-btn $view-abandon-btn } { view-list-el $view-list-el } { view-new-btn $view-new-btn } { view-duplicate-btn $view-duplicate-btn } { view-reset-btn $view-reset-btn } { view-delete-btn $view-delete-btn } { header-actions-el $header-actions-el } { schema-toggle-btn $schema-toggle-btn } { table-menu-wrap $table-menu-wrap } { table-menu-btn $table-menu-btn } { table-menu $table-menu } { edit-table-btn $edit-table-btn } { edit-table-modal $edit-table-modal } { jump-owner-btn $jump-owner-btn } { edit-import-btn $edit-import-btn } { clear-rows-btn $clear-rows-btn } { delete-table-btn $delete-table-btn } { schema-section $schema-section } { schema-tbody $schema-tbody } { schema-empty-el $schema-empty-el } { add-col-btn $add-col-btn } { updates-section $updates-section } { updates-header $updates-header } { updates-title-wrap $updates-title-wrap } { updates-title $updates-title } { updates-count-badge $updates-count-badge } { updates-status-badge $updates-status-badge } { updates-caption $updates-caption } { updates-list $updates-list } { rows-section $rows-section } { rows-title $rows-title } { add-row-btn $add-row-btn } { grid-wrap $grid-wrap } { display-options-el $display-options-el } { display-options-label $display-options-label } { display-options-list $display-options-list } { grid-hrow $grid-hrow } { grid-trow $grid-trow } { grid-frow $grid-frow } { grid-tbody $grid-tbody } { rows-empty-el $rows-empty-el } { filter-menu $filter-menu } { filter-menu-col-name $filter-menu-col-name } { filter-menu-col-type $filter-menu-col-type } { filter-op-select $filter-op-select } { filter-value-wrap $filter-value-wrap } { filter-value-fields $filter-value-fields } { filter-error-el $filter-error-el } { filter-apply-btn $filter-apply-btn } { filter-cancel-btn $filter-cancel-btn } { filter-delete-btn $filter-delete-btn } { cell-menu $cell-menu } { cell-menu-title-el $cell-menu-title-el } { cell-menu-meta-el $cell-menu-meta-el } { cell-flag-none-btn $cell-flag-none-btn } { cell-flag-unknown-btn $cell-flag-unknown-btn } { cell-flag-incorrect-btn $cell-flag-incorrect-btn }
+ ; assign $view { element $root-el } { bar-el $bar-el } { tabs-el $tabs-el } { bar-actions-el $bar-actions-el } { add-table-btn $add-table-btn } { import-table-btn $import-table-btn } { loading-el $loading-el } { empty-el $empty-el } { active-el $active-el } { remote-bar-el $remote-bar-el } { remote-mode-badge $remote-mode-badge } { remote-jump-btn $remote-jump-btn } { remote-status-el $remote-status-el } { remote-edit-btn $remote-edit-btn } { table-header-el $table-header-el } { view-wrap $view-wrap } { view-btn $view-btn } { view-name-el $view-name-el } { view-count-badge $view-count-badge } { view-dirty-badge $view-dirty-badge } { view-menu $view-menu } { view-default-status $view-default-status } { view-title-btn $view-title-btn } { view-title-text $view-title-text } { view-rename-row $view-rename-row } { view-rename-input $view-rename-input } { view-rename-btn $view-rename-btn } { view-rename-cancel-btn $view-rename-cancel-btn } { view-draft-row $view-draft-row } { view-save-btn $view-save-btn } { view-fork-btn $view-fork-btn } { view-abandon-btn $view-abandon-btn } { view-list-el $view-list-el } { view-new-btn $view-new-btn } { view-duplicate-btn $view-duplicate-btn } { view-reset-btn $view-reset-btn } { view-delete-btn $view-delete-btn } { header-actions-el $header-actions-el } { schema-toggle-btn $schema-toggle-btn } { table-menu-wrap $table-menu-wrap } { table-menu-btn $table-menu-btn } { table-menu $table-menu } { edit-table-btn $edit-table-btn } { edit-table-modal $edit-table-modal } { jump-owner-btn $jump-owner-btn } { edit-import-btn $edit-import-btn } { clear-rows-btn $clear-rows-btn } { delete-table-btn $delete-table-btn } { schema-section $schema-section } { schema-tbody $schema-tbody } { schema-empty-el $schema-empty-el } { add-col-btn $add-col-btn } { updates-section $updates-section } { updates-header $updates-header } { updates-title-wrap $updates-title-wrap } { updates-title $updates-title } { updates-count-badge $updates-count-badge } { updates-status-badge $updates-status-badge } { updates-caption $updates-caption } { updates-list $updates-list } { rows-section $rows-section } { rows-title $rows-title } { add-row-btn $add-row-btn } { grid-wrap $grid-wrap } { display-options-el $display-options-el } { display-options-label $display-options-label } { display-options-list $display-options-list } { grid-hrow $grid-hrow } { grid-trow $grid-trow } { grid-frow $grid-frow } { grid-tbody $grid-tbody } { rows-empty-el $rows-empty-el } { filter-menu $filter-menu } { filter-menu-col-name $filter-menu-col-name } { filter-menu-col-type $filter-menu-col-type } { filter-op-select $filter-op-select } { filter-value-wrap $filter-value-wrap } { filter-value-fields $filter-value-fields } { filter-error-el $filter-error-el } { filter-apply-btn $filter-apply-btn } { filter-cancel-btn $filter-cancel-btn } { filter-delete-btn $filter-delete-btn } { cell-menu $cell-menu } { cell-menu-title-el $cell-menu-title-el } { cell-menu-meta-el $cell-menu-meta-el } { cell-flag-section-label $cell-flag-section-label } { cell-flag-none-btn $cell-flag-none-btn } { cell-flag-unknown-btn $cell-flag-unknown-btn } { cell-flag-incorrect-btn $cell-flag-incorrect-btn } { cell-collect-section-label $cell-collect-section-label } { cell-collect-btn $cell-collect-btn } { cell-collect-label-el $cell-collect-label-el } { cell-collect-check-el $cell-collect-check-el } { cell-collect-desc-el $cell-collect-desc-el } { highlighted-cell-td null } { cell-highlight-timer null }
 
  ; to clear-children (
   -- Safely removes all child nodes from an element in both browser and mock DOMs
@@ -597,6 +647,28 @@
   ]
  )
 
+ ; to view.can-set-cell-flag (
+  -- Returns true when cell flags can be modified on tbl (always true locally; respects allowSetCellFlag on remote tables)
+  ; to { tbl } $argv
+  [ match
+   { [ propertyIs null tbl ] : false }
+   { [ propertyIs undefined tbl ] : false }
+   { $canSetCellFlag : !canSetCellFlag $tbl }
+   { true (
+    ; to is-rem !view.is-remote-table $tbl
+    [ match
+     { [ propertyIs false is-rem ] : true }
+     { [ propertyIs true tbl.remote.missing ] : false }
+     { [ propertyIs true tbl.remote.accessDenied ] : false }
+     { [ propertyIs true tbl.remote.allowSetCellFlag ] : true }
+     { [ propertyIs false tbl.remote.allowSetCellFlag ] : false }
+     { [ propertyIs 'read-write' tbl.remote.mode ] : true }
+     { true : false }
+    ]
+   ) }
+  ]
+ )
+
  ; to view.sync-cell-menu-btn (
   -- Updates the top-right square Cell menu button text, classes, ARIA state, and tooltip for a cell
   ; to { menu-btn row col tbl } $argv
@@ -606,9 +678,9 @@
      { [ and $row $col ] : !view.get-cell-flag $row $col.id }
      { true : null }
     ]
-    ; to is-ro [ match
-     { $tbl : !view.is-readonly-table $tbl }
-     { true : false }
+    ; to can-flag [ match
+     { $tbl : !view.can-set-cell-flag $tbl }
+     { true : true }
     ]
     ; to is-open [ match
      { [ and { [ propertyIs true view.cell-menu-state.open ] } { [ propertyIs $menu-btn view.cell-menu-state.anchor-el ] } ] : true }
@@ -647,9 +719,9 @@
      { [ propertyIs incorrect flag ] : 'Cell menu · Incorrect — information entered is incomplete or wrong' }
      { true : 'Cell menu' }
     ]
-    ; to full-ttl [ ternary $is-ro [ add $base-ttl ' (read-only)' ] $base-ttl ]
+    ; to full-ttl [ ternary $can-flag $base-ttl [ add $base-ttl ' (cell flag disabled)' ] ]
     ; assign $circle-el { className $circle-cls } { textContent $glyph }
-    ; assign $menu-btn { className $cls } { title $full-ttl } { disabled $is-ro }
+    ; assign $menu-btn { className $cls } { title $full-ttl } { disabled false }
     !menu-btn.setAttribute aria-label 'Cell menu'
     !menu-btn.setAttribute aria-haspopup menu
     !menu-btn.setAttribute aria-expanded [ ternary $is-open 'true' 'false' ]
@@ -659,8 +731,12 @@
  )
 
  ; to view.sync-cell-menu-options (
-  -- Highlights the active flag option inside the Cell menu popover
-  ; to { active-flag } $argv
+  -- Highlights the active flag option inside the Cell menu popover and enforces flag permission
+  ; to { active-flag maybe-can-flag } $argv
+  ; to can-flag [ match
+   { [ propertyIs false maybe-can-flag ] : false }
+   { true : true }
+  ]
   ; each $cell-menu-options-list (
    ; to { opt } $argv
    ; to is-active [ match
@@ -669,9 +745,26 @@
     { true : false }
    ]
    ; set [ ternary $is-active [ add $opt.base-cls ' lane-data-cell-menu-item--active' ] $opt.base-cls ] opt.btn.className
+   ; set [ ternary $can-flag false true ] opt.btn.disabled
    !opt.btn.setAttribute aria-checked [ ternary $is-active 'true' 'false' ]
+   !opt.btn.setAttribute aria-disabled [ ternary $can-flag 'false' 'true' ]
    ; set [ ternary $is-active false true ] opt.check-el.hidden
   )
+ )
+
+ ; to view.sync-cell-menu-collect (
+  -- Updates the Collect section option inside the Cell menu popover for the active cell
+  ; to { tbl row col } $argv
+  ; to is-collected [ match
+   { [ and $lane-control.is-cell-collected $view.lane.id $tbl.id $row.id $col.id ] : !lane-control.is-cell-collected $view.lane.id $tbl.id $row.id $col.id }
+   { true : false }
+  ]
+  ; set [ ternary $is-collected 'lane-data-cell-menu-item lane-data-cell-menu-item--collected' lane-data-cell-menu-item ] cell-collect-btn.className
+  !cell-collect-btn.setAttribute aria-checked [ ternary $is-collected 'true' 'false' ]
+  ; set [ ternary $is-collected '✓' '+' ] cell-collect-swatch.textContent
+  ; set [ ternary $is-collected Collected Collect ] cell-collect-label-el.textContent
+  ; set [ ternary $is-collected false true ] cell-collect-check-el.hidden
+  ; set [ ternary $is-collected 'Bookmarked in Collection — click to remove' 'Bookmark this cell in the sidebar Collection' ] cell-collect-desc-el.textContent
  )
 
  ; to view.close-cell-menu (
@@ -698,66 +791,65 @@
   ; to { tbl row row-num col cell-rec anchor-el } $argv
   [ match
    { [ and $tbl $row $col $anchor-el ] (
-    ; to is-ro !view.is-readonly-table $tbl
-    ; condition { propertyIs false is-ro } (
-     !view.close-cell-menu
-     !view.close-table-menu
-     !view.close-view-menu
-     !view.close-filter-menu
-     ; set true view.cell-menu-state.open
-     ; set $tbl view.cell-menu-state.tbl
-     ; set $row view.cell-menu-state.row
-     ; set $row-num view.cell-menu-state.row-num
-     ; set $col view.cell-menu-state.col
-     ; set $cell-rec view.cell-menu-state.cell-rec
-     ; set $anchor-el view.cell-menu-state.anchor-el
-     ; to col-label !view.display-col-name $col
-     ; set [ ; add $col-label ; add ' · #' $row-num ] cell-menu-meta-el.textContent
-     ; to cur-flag !view.get-cell-flag $row $col.id
-     !view.sync-cell-menu-options $cur-flag
-     !view.sync-cell-menu-btn $anchor-el $row $col $tbl
-     ; set false cell-menu.hidden
-     [ match
-      { [ and $anchor-el.getBoundingClientRect $rows-section.getBoundingClientRect ] (
-       ; to a-rect !anchor-el.getBoundingClientRect
-       ; to r-rect !rows-section.getBoundingClientRect
-       ; to a-right [ match
-        { [ propertyIs undefined a-rect.right ] [ match
-         { [ propertyIs undefined a-rect.left ] : 0 }
-         { [ propertyIs null a-rect.left ] : 0 }
-         { true : $a-rect.left }
-        ] }
-        { [ propertyIs null a-rect.right ] : 0 }
-        { true : $a-rect.right }
-       ]
-       ; to a-bottom [ match
-        { [ propertyIs undefined a-rect.bottom ] [ match
-         { [ propertyIs undefined a-rect.top ] : 20 }
-         { [ propertyIs null a-rect.top ] : 20 }
-         { true : ; add $a-rect.top 20 }
-        ] }
-        { [ propertyIs null a-rect.bottom ] : 20 }
-        { true : $a-rect.bottom }
-       ]
-       ; to r-left [ match { [ propertyIs undefined r-rect.left ] : 0 } { [ propertyIs null r-rect.left ] : 0 } { true : $r-rect.left } ]
-       ; to r-top [ match { [ propertyIs undefined r-rect.top ] : 0 } { [ propertyIs null r-rect.top ] : 0 } { true : $r-rect.top } ]
-       ; to r-width [ match { [ propertyIs undefined r-rect.width ] : 0 } { [ propertyIs null r-rect.width ] : 0 } { true : $r-rect.width } ]
-       ; to rel-right ; subtract $a-right $r-left
-       ; to raw-left ; subtract $rel-right 228
-       ; to clamp-l [ ternary [ propertyIsLessThan 0 raw-left ] 0 $raw-left ]
-       ; to max-l ; subtract $r-width 232
-       ; to final-l [ match
-        { [ and { [ propertyIsGreaterThan 0 max-l ] } { [ propertyIsLessThan $clamp-l max-l ] } ] : $max-l }
-        { true : $clamp-l }
-       ]
-       ; to raw-top ; subtract $a-bottom $r-top
-       ; to final-t ; add $raw-top 2
-       ; to l-css ; add $final-l px
-       ; to t-css ; add $final-t px
-       ; assign $cell-menu.style { left $l-css } { top $t-css }
-      ) }
-     ]
-    )
+    !view.close-cell-menu
+    !view.close-table-menu
+    !view.close-view-menu
+    !view.close-filter-menu
+    ; set true view.cell-menu-state.open
+    ; set $tbl view.cell-menu-state.tbl
+    ; set $row view.cell-menu-state.row
+    ; set $row-num view.cell-menu-state.row-num
+    ; set $col view.cell-menu-state.col
+    ; set $cell-rec view.cell-menu-state.cell-rec
+    ; set $anchor-el view.cell-menu-state.anchor-el
+    ; to col-label !view.display-col-name $col
+    ; set [ ; add $col-label ; add ' · #' $row-num ] cell-menu-meta-el.textContent
+    ; to cur-flag !view.get-cell-flag $row $col.id
+    ; to can-flag !view.can-set-cell-flag $tbl
+    !view.sync-cell-menu-options $cur-flag $can-flag
+    !view.sync-cell-menu-collect $tbl $row $col
+    !view.sync-cell-menu-btn $anchor-el $row $col $tbl
+    ; set false cell-menu.hidden
+    [ match
+     { [ and $anchor-el.getBoundingClientRect $rows-section.getBoundingClientRect ] (
+      ; to a-rect !anchor-el.getBoundingClientRect
+      ; to r-rect !rows-section.getBoundingClientRect
+      ; to a-right [ match
+       { [ propertyIs undefined a-rect.right ] [ match
+        { [ propertyIs undefined a-rect.left ] : 0 }
+        { [ propertyIs null a-rect.left ] : 0 }
+        { true : $a-rect.left }
+       ] }
+       { [ propertyIs null a-rect.right ] : 0 }
+       { true : $a-rect.right }
+      ]
+      ; to a-bottom [ match
+       { [ propertyIs undefined a-rect.bottom ] [ match
+        { [ propertyIs undefined a-rect.top ] : 20 }
+        { [ propertyIs null a-rect.top ] : 20 }
+        { true : ; add $a-rect.top 20 }
+       ] }
+       { [ propertyIs null a-rect.bottom ] : 20 }
+       { true : $a-rect.bottom }
+      ]
+      ; to r-left [ match { [ propertyIs undefined r-rect.left ] : 0 } { [ propertyIs null r-rect.left ] : 0 } { true : $r-rect.left } ]
+      ; to r-top [ match { [ propertyIs undefined r-rect.top ] : 0 } { [ propertyIs null r-rect.top ] : 0 } { true : $r-rect.top } ]
+      ; to r-width [ match { [ propertyIs undefined r-rect.width ] : 0 } { [ propertyIs null r-rect.width ] : 0 } { true : $r-rect.width } ]
+      ; to rel-right ; subtract $a-right $r-left
+      ; to raw-left ; subtract $rel-right 228
+      ; to clamp-l [ ternary [ propertyIsLessThan 0 raw-left ] 0 $raw-left ]
+      ; to max-l ; subtract $r-width 232
+      ; to final-l [ match
+       { [ and { [ propertyIsGreaterThan 0 max-l ] } { [ propertyIsLessThan $clamp-l max-l ] } ] : $max-l }
+       { true : $clamp-l }
+      ]
+      ; to raw-top ; subtract $a-bottom $r-top
+      ; to final-t ; add $raw-top 2
+      ; to l-css ; add $final-l px
+      ; to t-css ; add $final-t px
+      ; assign $cell-menu.style { left $l-css } { top $t-css }
+     ) }
+    ]
    ) }
   ]
  )
@@ -773,12 +865,12 @@
  )
 
  ; to view.set-cell-flag (
-  -- Sets or clears the mutually exclusive cell flag ('unknown', 'incorrect', or null) on a row cell, updates DOM, and saves row
+  -- Sets or clears the mutually exclusive cell flag ('unknown', 'incorrect', or null) on a row cell, updates DOM, and saves row flags
   ; to { tbl row col next-flag } $argv
   [ match
    { [ and $tbl $row $col ] (
-    ; to is-ro !view.is-readonly-table $tbl
-    ; condition { propertyIs false is-ro } (
+    ; to can-flag !view.can-set-cell-flag $tbl
+    ; condition { propertyIs true can-flag } (
      ; to res [ match
       { $setRowCellFlag : !setRowCellFlag $row $col.id $next-flag }
       { true (
@@ -847,9 +939,49 @@
       ]
      )
      ; condition { propertyIs true has-flag-filter.hit } : !view.render-grid
-     ; condition { propertyIs true res.changed } : !view.save-row $tbl $row
+     ; condition { propertyIs true res.changed } (
+      [ match
+       { $saveTableRowFlags (
+        !saveTableRowFlags $data $view.lane.data $view.lane.id $tbl $row
+        !view.notify-record-change $tbl $row set-flag
+       ) }
+       { true : !view.save-row $tbl $row }
+      ]
+     )
     )
    ) }
+  ]
+ )
+
+ ; to view.toggle-collect-cell (
+  -- Toggles the current cell in the active session's sidebar Collection bookmarks
+  ; to { tbl row row-num col } $argv
+  [ match
+   { [ and $tbl $row $col $lane-control.toggle-collection-item ] (
+    ; to col-label !view.display-col-name $col
+    ; to raw-val [ get row.values $col.id ]
+    ; to val-preview [ match
+     { $formatCellInputValue : !formatCellInputValue $raw-val $col [ object { tables $view.tables } ] }
+     { [ propertyIs null raw-val ] : '' }
+     { [ propertyIs undefined raw-val ] : '' }
+     { true : ; add '' $raw-val }
+    ]
+    ; to item [ object
+     { laneId $view.lane.id }
+     { laneTitle $view.lane.title }
+     { packageId $view.lane.package-id }
+     { tableId $tbl.id }
+     { tableName $tbl.name }
+     { rowId $row.id }
+     { rowNumber $row-num }
+     { colId $col.id }
+     { colName $col-label }
+     { valuePreview $val-preview }
+    ]
+    !view.close-cell-menu
+    !lane-control.toggle-collection-item $item
+   ) }
+   { true : !view.close-cell-menu }
   ]
  )
 
@@ -2412,6 +2544,7 @@
      { true : [ ternary [ propertyIs 'read-write' raw-mode ] 'read-write' 'read-only' ] }
     ]
     ; to is-ro [ ternary [ propertyIs 'read-write' norm-mode ] false true ]
+    ; to can-flag !view.can-set-cell-flag $tbl
     ; to lane-info !view.lookup-lane-info $owner-lane-id
     ; to lane-label [ match
      { $lane-info.title : $lane-info.title }
@@ -2423,7 +2556,12 @@
     ]
     ; to jump-text ; add '← From ' ; add $lane-label ; add ' · ' ; add $path-label ' ↗'
     ; to jump-title ; add 'Go to owner lane "' ; add $lane-label ; add '" (' ; add $path-label ')'
-    ; to mode-badge-text [ ternary $is-ro 'REMOTE · READ-ONLY' 'REMOTE · READ-WRITE' ]
+    ; to mode-badge-text [ match
+     { [ and { $is-ro } { $can-flag } ] : 'REMOTE · READ-ONLY · FLAG' }
+     { $is-ro : 'REMOTE · READ-ONLY' }
+     { $can-flag : 'REMOTE · READ-WRITE' }
+     { true : 'REMOTE · READ-WRITE · NO FLAG' }
+    ]
     ; to tab-badge-text [ ternary $is-ro '↗ RO' '↗ RW' ]
     ; to is-denied [ propertyIs true tbl.remote.accessDenied ]
     ; to is-missing [ propertyIs true tbl.remote.missing ]
@@ -2438,6 +2576,7 @@
      { owner-table-name $owner-table-name }
      { mode $norm-mode }
      { is-readonly $is-ro }
+     { can-set-cell-flag $can-flag }
      { lane-label $lane-label }
      { path-label $path-label }
      { jump-text $jump-text }
@@ -2812,6 +2951,10 @@
      { mode $mode }
      { customName [ ternary $spec.customName true false ] }
     ]
+    [ match
+     { [ propertyIs true spec.allowSetCellFlag ] : ; set true raw-remote.allowSetCellFlag }
+     { [ propertyIs false spec.allowSetCellFlag ] : ; set false raw-remote.allowSetCellFlag }
+    ]
     ; to remote-spec [ match
      { $normalizeTableRemoteSpec : !normalizeTableRemoteSpec $raw-remote }
      { true : $raw-remote }
@@ -2901,6 +3044,10 @@
      { mode $mode }
      { customName [ ternary $spec.customName true false ] }
     ]
+    [ match
+     { [ propertyIs true spec.allowSetCellFlag ] : ; set true raw-remote.allowSetCellFlag }
+     { [ propertyIs false spec.allowSetCellFlag ] : ; set false raw-remote.allowSetCellFlag }
+    ]
     ; to remote-spec [ match
      { $normalizeTableRemoteSpec : !normalizeTableRemoteSpec $raw-remote }
      { true : $raw-remote }
@@ -2952,6 +3099,7 @@
    { [ and { $is-rem } { $lane-control.pick-table-import } ] (
     !view.close-table-menu
     ; to cur-mode [ match { $tbl.remote.mode : $tbl.remote.mode } { true : read-only } ]
+    ; to cur-allow-flag !view.can-set-cell-flag $tbl
     ; to opts [ object
      { lane $view.lane }
      { current-lane-id $view.lane.id }
@@ -2962,6 +3110,7 @@
      { local-name $tbl.name }
      { custom-name [ propertyIs true tbl.remote.customName ] }
      { mode $cur-mode }
+     { allow-set-cell-flag $cur-allow-flag }
      { on-confirm (
       ; to { spec } $argv
       !view.update-import-table $tbl $spec
@@ -5163,17 +5312,18 @@
  )
 
  ; to view.td-class-for-col (
-  -- Builds the CSS class string for a data cell based on alignment, explicit column width, required-empty state, and cell flag
-  ; to { col has-width is-req-empty cell-flag } $argv
+  -- Builds the CSS class string for a data cell based on alignment, explicit column width, required-empty state, cell flag, and active highlight
+  ; to { col has-width is-req-empty cell-flag is-highlighted } $argv
   ; to is-right !view.is-right-aligned-col $col
   ; to base [ ternary $is-right 'lane-data-td lane-data-td--cell lane-data-td--right' 'lane-data-td lane-data-td--cell' ]
   ; to sized [ ternary $has-width [ add $base ' lane-data-td--sized' ] $base ]
   ; to req-cls [ ternary $is-req-empty [ add $sized ' lane-data-td--required-empty' ] $sized ]
-  [ match
+  ; to flag-cls [ match
    { [ propertyIs unknown cell-flag ] : ; add $req-cls ' lane-data-td--flag-unknown' }
    { [ propertyIs incorrect cell-flag ] : ; add $req-cls ' lane-data-td--flag-incorrect' }
    { true : $req-cls }
   ]
+  [ ternary $is-highlighted [ add $flag-cls ' lane-data-td--highlighted' ] $flag-cls ]
  )
 
  ; to view.sync-td-state (
@@ -5189,9 +5339,13 @@
    { [ and $row $col ] : !view.get-cell-flag $row $col.id }
    { true : null }
   ]
+  ; to is-hl [ match
+   { [ and $td $view.highlighted-cell-td [ propertyIs $view.highlighted-cell-td td ] ] : true }
+   { true : false }
+  ]
   [ match
    { $td (
-    ; set [ !view.td-class-for-col $col $has-w $is-req-empty $flag ] td.className
+    ; set [ !view.td-class-for-col $col $has-w $is-req-empty $flag $is-hl ] td.className
     !td.setAttribute data-cell-flag [ match { $flag : $flag } { true : '' } ]
    ) }
   ]
@@ -8100,6 +8254,113 @@
   $found.table
  )
 
+ ; to view.clear-cell-highlight (
+  -- Clears any active cell navigation highlight class and timer
+  [ match
+   { $view.cell-highlight-timer (
+    !window.clearTimeout $view.cell-highlight-timer
+    ; set null view.cell-highlight-timer
+   ) }
+  ]
+  ; to prev-td $view.highlighted-cell-td
+  ; set null view.highlighted-cell-td
+  [ match
+   { [ and $prev-td $prev-td.classList ] : !prev-td.classList.remove lane-data-td--highlighted }
+   { $prev-td (
+    ; to cur-cls [ match { $prev-td.className : $prev-td.className } { true : '' } ]
+    ; to cleaned !cur-cls.replace ' lane-data-td--highlighted' ''
+    ; set $cleaned prev-td.className
+   ) }
+  ]
+ )
+
+ ; to view.highlight-cell (
+  -- Scrolls a rendered cell into view and applies a temporary highlight pulse
+  ; to { td } $argv
+  !view.clear-cell-highlight
+  [ match
+   { $td (
+    ; set $td view.highlighted-cell-td
+    [ match
+     { $td.classList : !td.classList.add lane-data-td--highlighted }
+     { true (
+      ; to cur-cls [ match { $td.className : $td.className } { true : '' } ]
+      ; set [ add $cur-cls ' lane-data-td--highlighted' ] td.className
+     ) }
+    ]
+    [ match
+     { $td.scrollIntoView : !td.scrollIntoView [ object { block nearest } { inline nearest } { behavior smooth } ] }
+    ]
+    ; set [ !window.setTimeout (
+     !view.clear-cell-highlight
+    ) 2200 ] view.cell-highlight-timer
+   ) }
+  ]
+ )
+
+ ; to view.navigate-to-cell (
+  -- Navigates to a specific table, row, and column inside this Data view, pinning filtered rows if needed and highlighting the cell
+  ; to { table-id row-id col-id } $argv
+  ; to tbl-box ; object { tbl null }
+  ; each $view.tables (
+   ; to { t } $argv
+   ; condition { propertyIs $table-id t.id } : ; set $t tbl-box.tbl
+  )
+  ; to tbl $tbl-box.tbl
+  [ match
+   { $tbl (
+    ; to row-box ; object { row null }
+    ; each $tbl.rows (
+     ; to { r } $argv
+     ; condition { propertyIs $row-id r.id } : ; set $r row-box.row
+    )
+    ; to col-box ; object { col null }
+    ; each $tbl.columns (
+     ; to { c } $argv
+     ; condition { propertyIs $col-id c.id } : ; set $c col-box.col
+    )
+    [ match
+     { [ and $row-box.row $col-box.col ] (
+      ; to is-same-tbl [ propertyIs $table-id view.active-table-id ]
+      [ match
+       { [ propertyIs false is-same-tbl ] : !view.select-table $table-id true }
+      ]
+      ; to find-rendered-td (
+       ; to td-box ; object { td null }
+       ; each $view.grid-rows (
+        ; to { grow } $argv
+        ; condition { propertyIs $row-id grow.row.id } (
+         ; each $grow.cells (
+          ; to { cell } $argv
+          ; condition { propertyIs $col-id cell.col.id } : ; set $cell.td td-box.td
+         )
+        )
+       )
+       $td-box.td
+      )
+      ; to found-td !find-rendered-td
+      [ match
+       { [ propertyIs null found-td ] (
+        !view.pin-row-id $table-id $row-id
+        !view.render-grid
+        ; set [ !find-rendered-td ] found-td
+       ) }
+      ]
+      [ match
+       { $found-td (
+        !view.highlight-cell $found-td
+        true
+       ) }
+       { true : false }
+      ]
+     ) }
+     { true : false }
+    ]
+   ) }
+   { true : false }
+  ]
+ )
+
  ; to view.select-table (
   -- Selects a table by ID, applies default schema visibility (collapsed when rows exist), renders, and updates lane URL
   ; to { id skip-url } $argv
@@ -8535,6 +8796,7 @@
       { [ propertyIs $cell-flag-none-btn target ] : true }
       { [ propertyIs $cell-flag-unknown-btn target ] : true }
       { [ propertyIs $cell-flag-incorrect-btn target ] : true }
+      { [ propertyIs $cell-collect-btn target ] : true }
       { [ and $view.cell-menu-state.anchor-el [ propertyIs $view.cell-menu-state.anchor-el target ] ] : true }
       { [ and $view.cell-menu-state.anchor-el.circle-el [ propertyIs $view.cell-menu-state.anchor-el.circle-el target ] ] : true }
       { $cell-menu.contains : !cell-menu.contains $target }

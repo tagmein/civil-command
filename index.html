@@ -3723,6 +3723,38 @@
     line-height: 1.3;
    }
 
+   .lane-table-import-perms {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25em;
+    margin-top: 0.45em;
+   }
+
+   .lane-table-import-perm-row {
+    align-items: center;
+    background: #ffffff08;
+    border: 1px solid #ffffff1c;
+    border-radius: 5px;
+    color: #ffffffd8;
+    cursor: pointer;
+    display: flex;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11px;
+    gap: 0.5em;
+    padding: 0.4em 0.6em;
+   }
+
+   .lane-table-import-perm-row:hover {
+    background: #ffffff12;
+    border-color: #ffffff38;
+   }
+
+   .lane-table-import-perm-hint {
+    color: #ffffff70;
+    font-size: 10.5px;
+    font-weight: normal;
+   }
+
    .lane-data-add-col:hover,
    .lane-data-add-col:focus,
    .lane-data-add-row:hover,
@@ -5684,6 +5716,60 @@
     display: flex;
     flex-direction: column;
     gap: 3px;
+   }
+
+   .lane-data-cell-menu-section {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+   }
+
+   .lane-data-cell-menu-section-label {
+    color: #ffffff6e;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 9.5px;
+    font-weight: bold;
+    letter-spacing: 0.05em;
+    padding: 2px 3px 0;
+    text-transform: uppercase;
+   }
+
+   .lane-data-cell-menu-divider {
+    background: #ffffff16;
+    height: 1px;
+    margin: 2px 0;
+   }
+
+   .lane-data-cell-menu-item:disabled {
+    cursor: not-allowed;
+    opacity: 0.45;
+   }
+
+   .lane-data-cell-menu-swatch--collect {
+    border-color: #9ce5ff66;
+    color: #9ce5ff;
+    font-size: 11px;
+   }
+
+   .lane-data-cell-menu-item--collected {
+    background: #38d39f18;
+    border-color: #38d39f55;
+    color: #d6fff0;
+   }
+
+   .lane-data-cell-menu-item--collected .lane-data-cell-menu-swatch--collect {
+    background: #38d39f24;
+    border-color: #38d39faa;
+    color: #6df0c2;
+   }
+
+   .lane-data-cell-menu-item--collected .lane-data-cell-menu-check {
+    color: #6df0c2;
+   }
+
+   .lane-data-td--highlighted {
+    background: #9ce5ff1f !important;
+    box-shadow: inset 0 0 0 2px #9ce5ffdd;
    }
 
    .lane-data-cell-menu-item {
@@ -7679,6 +7765,154 @@
    .workspace-pkg-name:hover,
    .workspace-pkg-name:focus {
     color: #9ce5ff;
+    outline: none;
+   }
+
+   .workspace-collection-count {
+    background: #ffffff12;
+    border: 1px solid #ffffff20;
+    border-radius: 999px;
+    color: #ffffffa8;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    padding: 1px 6px;
+   }
+
+   .workspace-collection-empty {
+    color: #ffffff5c;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10.5px;
+    line-height: 1.35;
+    padding: 2px 0;
+   }
+
+   .workspace-collection-list {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25em;
+    max-height: 18em;
+    overflow-y: auto;
+   }
+
+   .workspace-collection-row {
+    align-items: stretch;
+    background: #ffffff08;
+    border: 1px solid #ffffff16;
+    border-radius: 5px;
+    display: flex;
+    gap: 0.2em;
+    padding: 2px 3px;
+   }
+
+   .workspace-collection-row:hover {
+    border-color: #ffffff34;
+   }
+
+   .workspace-collection-row--ghost {
+    background: #ff8c3810;
+    border-color: #ff9c4248;
+    border-style: dashed;
+   }
+
+   .workspace-collection-btn {
+    background: transparent;
+    border: 0;
+    color: #ffffffdd;
+    cursor: pointer;
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: 1px;
+    min-width: 0;
+    padding: 3px 4px;
+    text-align: left;
+   }
+
+   .workspace-collection-btn:hover,
+   .workspace-collection-btn:focus {
+    color: #9ce5ff;
+    outline: none;
+   }
+
+   .workspace-collection-row--ghost .workspace-collection-btn {
+    color: #ffcf9f;
+   }
+
+   .workspace-collection-row--ghost .workspace-collection-btn:hover,
+   .workspace-collection-row--ghost .workspace-collection-btn:focus {
+    color: #ffe2c4;
+   }
+
+   .workspace-collection-title-row {
+    align-items: center;
+    display: flex;
+    gap: 0.35em;
+    min-width: 0;
+   }
+
+   .workspace-collection-title {
+    flex: 1;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11px;
+    font-weight: 600;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+   }
+
+   .workspace-collection-ghost-tag {
+    background: #ff9c4224;
+    border: 1px solid #ff9c4260;
+    border-radius: 4px;
+    color: #ffc288;
+    flex-shrink: 0;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 9px;
+    font-weight: 600;
+    letter-spacing: 0.03em;
+    padding: 0 4px;
+    text-transform: uppercase;
+   }
+
+   .workspace-collection-meta {
+    color: #ffffff7e;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+   }
+
+   .workspace-collection-preview {
+    color: #ffffffa6;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 10px;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+   }
+
+   .workspace-collection-remove {
+    align-self: center;
+    background: transparent;
+    border: 0;
+    border-radius: 4px;
+    color: #ffffff66;
+    cursor: pointer;
+    flex-shrink: 0;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 12px;
+    line-height: 1;
+    padding: 4px 5px;
+   }
+
+   .workspace-collection-remove:hover,
+   .workspace-collection-remove:focus {
+    background: #ff555522;
+    color: #ffb0b0;
     outline: none;
    }
 
@@ -10067,6 +10301,7 @@
     buildTablesScope,
     buildTopRailTimezoneOptions,
     buildUniqueTableViewName,
+    canSetCellFlag,
     checkColumnChangeImpact,
     coerceDataValue,
     columnSupportsWorkflow,
@@ -10213,6 +10448,7 @@
     addLaneTable,
     addTableRow,
     allocateNextPort,
+    buildCollectionEntryId,
     buildDeploymentId,
     buildPublicEndpointUrl,
     checkExportTargetsAccess,
@@ -10268,6 +10504,7 @@
     normalizeLineSetBy,
     normalizeServiceSlug,
     normalizeSessionLinkIds,
+    normalizeSessionCollection,
     normalizeSessionSettings,
     normalizeSessionTableDisplayOptions,
     normalizeSubpath,
@@ -10292,6 +10529,7 @@
     saveScriptLinesAndIndex,
     saveSessionVersion,
     saveTableRow,
+    saveTableRowFlags,
     saveTableSchema,
     saveTableSchemaAndRows,
     saveTableUpdates,
@@ -10299,6 +10537,7 @@
     setActivePackageInSession,
     setLaneSecret,
     setSessionDataDir,
+    setSessionCollection,
     setSessionLinks,
     setSessionSettings,
     setTargetLaneLine,
@@ -10373,12 +10612,14 @@
     allocateNextPort,
     appendLaneStory,
     attenuateKv,
+    buildCollectionEntryId,
     buildDeploymentId,
     buildPublicEndpointUrl,
     buildStoryRunSnapshot,
     buildTablesScope,
     buildTopRailTimezoneOptions,
     buildUniqueTableViewName,
+    canSetCellFlag,
     captureStoryEnvInputs,
     cellFlags: CELL_FLAGS,
     checkColumnChangeImpact,
@@ -10533,6 +10774,7 @@
     normalizeRowFlags,
     normalizeServiceSlug,
     normalizeSessionLinkIds,
+    normalizeSessionCollection,
     normalizeSessionSettings,
     normalizeSessionTableDisplayOptions,
     normalizeSubpath,
@@ -10600,6 +10842,7 @@
     saveScriptLinesAndIndex,
     saveSessionVersion,
     saveTableRow,
+    saveTableRowFlags,
     saveTableSchema,
     saveTableSchemaAndRows,
     saveTableUpdates,
@@ -10610,6 +10853,7 @@
     setLaneSecret,
     setRowCellFlag,
     setSessionDataDir,
+    setSessionCollection,
     setSessionLinks,
     setSessionSettings,
     setTargetLaneLine,

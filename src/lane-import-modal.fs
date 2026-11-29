@@ -658,6 +658,22 @@
  !mode-section.appendChild $mode-label
  !mode-section.appendChild $mode-row
 
+ ; to perm-wrap !document.createElement div
+ ; set lane-table-import-perms perm-wrap.className
+ ; to allow-flag-row !document.createElement label
+ ; set lane-table-import-perm-row allow-flag-row.className
+ ; to allow-flag-checkbox !document.createElement input
+ ; assign $allow-flag-checkbox { type checkbox } { className lane-table-import-perm-checkbox } { checked false }
+ ; to allow-flag-label !document.createElement span
+ ; assign $allow-flag-label { textContent 'Set cell flag' }
+ ; to allow-flag-hint !document.createElement span
+ ; assign $allow-flag-hint { className lane-table-import-perm-hint } { textContent 'Allow marking cells Unknown or Incorrect' }
+ !allow-flag-row.appendChild $allow-flag-checkbox
+ !allow-flag-row.appendChild $allow-flag-label
+ !allow-flag-row.appendChild $allow-flag-hint
+ !perm-wrap.appendChild $allow-flag-row
+ !mode-section.appendChild $perm-wrap
+
  ; to form !document.createElement form
  ; set lane-import-form form.className
  ; to alias-row !document.createElement div
@@ -714,6 +730,7 @@
   { tables-el $tables-el }
   { ro-btn $ro-btn }
   { rw-btn $rw-btn }
+  { allow-flag-checkbox $allow-flag-checkbox }
   { alias-input $alias-input }
   { summary-el $summary-el }
   { close-btn $close-btn }
@@ -730,6 +747,8 @@
   { selected-table-name '' }
   { selected-table null }
   { mode read-only }
+  { allow-set-cell-flag false }
+  { user-toggled-flag-perm false }
   { alias '' }
   { user-edited-alias false }
   { existing-tables {} }
@@ -851,7 +870,13 @@
   ]
   ; to ready [ ternary [ and { $has-lane } { $modal.tables-loaded } { $has-tbl } ] true false ]
   ; set [ ternary $ready false true ] confirm-btn.disabled
-  ; to mode-lbl [ ternary [ propertyIs read-write modal.mode ] 'Read-write' 'Read-only' ]
+  ; to flag-perm [ propertyIs true modal.allow-set-cell-flag ]
+  ; to mode-lbl [ match
+   { [ and { [ propertyIs read-write modal.mode ] } { [ propertyIs false flag-perm ] } ] : 'Read-write (no cell flag)' }
+   { [ propertyIs read-write modal.mode ] : 'Read-write' }
+   { $flag-perm : 'Read-only (+ Set cell flag)' }
+   { true : 'Read-only' }
+  ]
   [ match
    { $ready (
     ; to lane-label [ match
@@ -877,12 +902,13 @@
  )
 
  ; to modal.update-mode-buttons (
-  -- Highlights the selected read-only or read-write access mode button
+  -- Highlights the selected read-only or read-write access mode button and syncs Set cell flag checkbox
   ; to is-rw [ propertyIs read-write modal.mode ]
   ; set [ ternary $is-rw lane-table-import-mode-btn 'lane-table-import-mode-btn lane-table-import-mode-btn--active' ] ro-btn.className
   ; set [ ternary $is-rw 'lane-table-import-mode-btn lane-table-import-mode-btn--active' lane-table-import-mode-btn ] rw-btn.className
   !ro-btn.setAttribute aria-pressed [ ternary $is-rw 'false' 'true' ]
   !rw-btn.setAttribute aria-pressed [ ternary $is-rw 'true' 'false' ]
+  ; set [ ternary $modal.allow-set-cell-flag true false ] allow-flag-checkbox.checked
   !modal.update-summary
  )
 
@@ -895,7 +921,17 @@
    { true : read-only }
   ]
   ; set $norm modal.mode
+  ; condition { propertyIs false modal.user-toggled-flag-perm } : ; set [ ternary [ propertyIs read-write norm ] true false ] modal.allow-set-cell-flag
   !modal.update-mode-buttons
+ )
+
+ ; to modal.set-allow-cell-flag (
+  -- Updates the Set cell flag permission checkbox state
+  ; to { allow-flag mark-user } $argv
+  ; set [ ternary $allow-flag true false ] modal.allow-set-cell-flag
+  ; set [ ternary $modal.allow-set-cell-flag true false ] allow-flag-checkbox.checked
+  ; condition { propertyIs true mark-user } : ; set true modal.user-toggled-flag-perm
+  !modal.update-summary
  )
 
  ; to modal.update-lane-buttons (
@@ -1209,6 +1245,7 @@
     { localName $final-name }
     { customName $is-custom }
     { mode $modal.mode }
+    { allowSetCellFlag [ propertyIs true modal.allow-set-cell-flag ] }
     { columns $sel-tbl.columns }
     { rows $sel-tbl.rows }
    ]
@@ -1254,7 +1291,20 @@
   ; set [ add $modal.load-seq 1 ] modal.load-seq
   ; set true tables-el.hidden
   !modal.set-status 'Loading lanes…' false
-  !modal.set-mode [ match { $opts.mode : $opts.mode } { true : read-only } ]
+  ; to init-mode [ match { $opts.mode : $opts.mode } { true : read-only } ]
+  ; to default-for-mode [ propertyIs read-write init-mode ]
+  ; to init-allow-flag [ match
+   { [ propertyIs true opts.allowSetCellFlag ] : true }
+   { [ propertyIs false opts.allowSetCellFlag ] : false }
+   { [ propertyIs true opts.allow-set-cell-flag ] : true }
+   { [ propertyIs false opts.allow-set-cell-flag ] : false }
+   { true : $default-for-mode }
+  ]
+  ; to matches-default [ propertyIs $init-allow-flag default-for-mode ]
+  ; to has-explicit-flag [ propertyIs false matches-default ]
+  ; set $has-explicit-flag modal.user-toggled-flag-perm
+  ; set $init-allow-flag modal.allow-set-cell-flag
+  !modal.set-mode $init-mode
 
   ; condition { propertyIs true modal.is-open } (
    [ match
@@ -1305,6 +1355,7 @@
 
  !ro-btn.addEventListener click : !modal.set-mode read-only
  !rw-btn.addEventListener click : !modal.set-mode read-write
+ !allow-flag-checkbox.addEventListener change : !modal.set-allow-cell-flag $allow-flag-checkbox.checked true
  !alias-input.addEventListener input (
   ; set $alias-input.value modal.alias
   ; to trimmed !alias-input.value.trim

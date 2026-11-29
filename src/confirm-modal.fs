@@ -104,6 +104,7 @@
    ; set false agree-checkbox.checked
    ; set true agree-row.hidden
    ; set false confirm-btn.disabled
+   ; set Cancel cancel-btn.textContent
    !confirm-btn.setAttribute aria-disabled 'false'
    ; set null modal.lane
    ; set null modal.on-confirm
@@ -157,6 +158,10 @@
    { $opts.confirm-label : $opts.confirm-label }
    { true : Delete }
   ]
+  ; to cancel-label [ match
+   { $opts.cancel-label : $opts.cancel-label }
+   { true : Cancel }
+  ]
   ; to agree-label [ match
    { $opts.agreement-label : $opts.agreement-label }
    { $opts.checkbox-label : $opts.checkbox-label }
@@ -170,6 +175,7 @@
   ]
   ; set $title title-el.textContent
   ; set $message message-el.textContent
+  ; set $cancel-label cancel-btn.textContent
   ; set $confirm-label confirm-btn.textContent
   ; set $need-agree modal.require-agreement
   ; set false agree-checkbox.checked

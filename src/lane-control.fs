@@ -90,6 +90,7 @@
  { is-lane-fullscreen false }
  { fullscreen-was-pinned false }
  { unlocking-export-packages false }
+ { collection {} }
  { app-mode false }
  { app-route null }
  { app-lane-id null }
@@ -526,6 +527,12 @@
    ; set $norm-settings scope.session-settings
    ; set [ ternary $norm-settings.minimap true false ] scope.session-minimap
    ; set $norm-settings.minimapScale scope.session-minimap-scale
+   ; to norm-col [ match
+    { $normalizeSessionCollection : !normalizeSessionCollection $sess.collection }
+    { [ !window.Array.isArray $sess.collection ] : $sess.collection }
+    { true : {} }
+   ]
+   ; set $norm-col scope.collection
    ; set false scope.session-dirty
    !scope.apply-session-packages $sess
   ) }
@@ -1566,8 +1573,28 @@
    !pkg-sec.appendChild $pkg-loading-el
    !pkg-sec.appendChild $pkg-list
 
+   ; to col-sec !document.createElement div
+   ; set 'workspace-session-panel workspace-collection-card' col-sec.className
+   ; to col-hdr !document.createElement div
+   ; set workspace-session-header col-hdr.className
+   ; to col-title !document.createElement span
+   ; assign $col-title { className workspace-section-label } { textContent Collection }
+   ; to col-count-el !document.createElement span
+   ; assign $col-count-el { className workspace-collection-count } { textContent '0' }
+   !col-hdr.appendChild $col-title
+   !col-hdr.appendChild $col-count-el
+
+   ; to col-empty-el !document.createElement div
+   ; assign $col-empty-el { className workspace-collection-empty } { textContent 'No bookmarked cells yet.' }
+   ; to col-list !document.createElement div
+   ; assign $col-list { className workspace-collection-list } { hidden true }
+   !col-sec.appendChild $col-hdr
+   !col-sec.appendChild $col-empty-el
+   !col-sec.appendChild $col-list
+
    !panel.appendChild $sess-sec
    !panel.appendChild $pkg-sec
+   !panel.appendChild $col-sec
    !host-el.appendChild $panel
 
    !sess-name-btn.addEventListener click : !session-modal.open-switch-session
@@ -1609,6 +1636,12 @@
     { pkg-list $pkg-list }
     { pkg-els {} }
     { pkg-items {} }
+    { collection-card $col-sec }
+    { col-count-el $col-count-el }
+    { col-empty-el $col-empty-el }
+    { col-list $col-list }
+    { col-els {} }
+    { col-items {} }
    ]
    !quick-copy-btn.addEventListener click (
     !scope.copy-agent-context
@@ -1730,6 +1763,80 @@
     !summary.pkg-els.push $row
     !summary.pkg-items.push [ object { pkg $pkg } { row $row } { dot-btn $dot-btn } { name-btn $name-btn } { active $is-act } ]
    )
+
+   [ match
+    { $summary.col-els (
+     ; while { propertyIsGreaterThan 0 summary.col-els.length } (
+      ; to old-col !summary.col-els.pop
+      !old-col.remove
+     )
+     ; set 0 summary.col-items.length
+     ; to col-entries [ match
+      { [ !window.Array.isArray $scope.collection ] : $scope.collection }
+      { true : {} }
+     ]
+     ; to col-count $col-entries.length
+     ; set [ ; add '' $col-count ] summary.col-count-el.textContent
+     ; to has-cols [ propertyIsGreaterThan 0 col-count ]
+     ; set $has-cols summary.col-empty-el.hidden
+     ; set [ ternary $has-cols false true ] summary.col-list.hidden
+     ; each $col-entries (
+      ; to { item } $argv
+      ; to is-ghost [ propertyIs true item.ghost ]
+      ; to crow !document.createElement div
+      ; set [ ternary $is-ghost 'workspace-collection-row workspace-collection-row--ghost' workspace-collection-row ] crow.className
+      !crow.setAttribute data-collection-id $item.id
+      ; to cbtn !document.createElement button
+      ; assign $cbtn { type button } { className workspace-collection-btn }
+      ; to ctitle-row !document.createElement div
+      ; set workspace-collection-title-row ctitle-row.className
+      ; to col-lbl [ match { $item.colName : $item.colName } { $item.colId : $item.colId } { true : Cell } ]
+      ; to row-lbl [ match { [ propertyIsGreaterThan 0 item.rowNumber ] : ; add '#' $item.rowNumber } { true : '#?' } ]
+      ; to ctitle !document.createElement span
+      ; assign $ctitle { className workspace-collection-title } { textContent [ ; add $col-lbl ; add ' · ' $row-lbl ] }
+      !ctitle-row.appendChild $ctitle
+      ; to ghost-el null
+      [ match
+       { $is-ghost (
+        ; set [ !document.createElement span ] ghost-el
+        ; assign $ghost-el { className workspace-collection-ghost-tag } { textContent Missing }
+        !ctitle-row.appendChild $ghost-el
+       ) }
+      ]
+      ; to lane-lbl [ match { $item.laneTitle : $item.laneTitle } { $item.laneId : $item.laneId } { true : Lane } ]
+      ; to tbl-lbl [ match { $item.tableName : $item.tableName } { $item.tableId : $item.tableId } { true : Table } ]
+      ; to cmeta !document.createElement div
+      ; assign $cmeta { className workspace-collection-meta } { textContent [ ; add $lane-lbl ; add ' · ' $tbl-lbl ] }
+      !cbtn.appendChild $ctitle-row
+      !cbtn.appendChild $cmeta
+      ; to cprev null
+      ; to preview-empty [ propertyIs '' item.valuePreview ]
+      [ match
+       { [ and { $item.valuePreview } { [ propertyIs false preview-empty ] } ] (
+        ; set [ !document.createElement div ] cprev
+        ; assign $cprev { className workspace-collection-preview } { textContent $item.valuePreview }
+        !cbtn.appendChild $cprev
+       ) }
+      ]
+      ; to btn-ttl [ ternary $is-ghost [ ; add 'Bookmarked cell unavailable: ' ; add $lane-lbl ; add ' · ' $tbl-lbl ] [ ; add 'Jump to ' ; add $lane-lbl ; add ' · ' ; add $tbl-lbl ; add ' · ' ; add $col-lbl ; add ' ' $row-lbl ] ]
+      ; set $btn-ttl cbtn.title
+      !cbtn.addEventListener click : !scope.navigate-to-collection-item $item
+      ; to rm-btn !document.createElement button
+      ; assign $rm-btn { type button } { className workspace-collection-remove } { textContent '×' } { title 'Remove from Collection' }
+      !rm-btn.setAttribute aria-label 'Remove from Collection'
+      !rm-btn.addEventListener click (
+       ; to { ev } $argv
+       [ match { $ev.stopPropagation : !ev.stopPropagation } ]
+       !scope.remove-collection-item $item.id
+      )
+      !crow.appendChild $cbtn
+      !crow.appendChild $rm-btn
+      !summary.col-list.appendChild $crow
+      !summary.col-els.push $crow
+      !summary.col-items.push [ object { item $item } { row $crow } { btn $cbtn } { remove-btn $rm-btn } { ghost-el $ghost-el } { preview-el $cprev } ]
+     )
+    ) }
+   ]
   ) }
  ]
 )
@@ -3413,6 +3520,375 @@
    ]
    $target-lane
   ) }
+ ]
+)
+; to scope.build-collection-entry-id (
+ -- Computes deterministic bookmark ID for { laneId tableId rowId colId }
+ ; to { lane-id table-id row-id col-id } $argv
+ [ match
+  { $buildCollectionEntryId : !buildCollectionEntryId [ object { laneId $lane-id } { tableId $table-id } { rowId $row-id } { colId $col-id } ] }
+  { true : ; add $lane-id ; add ':' ; add $table-id ; add ':' ; add $row-id ; add ':' $col-id }
+ ]
+)
+; to scope.is-cell-collected (
+ -- Returns true when the given cell coordinates are currently bookmarked in the session Collection
+ ; to { lane-id table-id row-id col-id } $argv
+ ; to entry-id !scope.build-collection-entry-id $lane-id $table-id $row-id $col-id
+ ; to found ; object { hit false }
+ [ match
+  { [ and $entry-id [ !window.Array.isArray $scope.collection ] ] (
+   ; each $scope.collection (
+    ; to { item } $argv
+    ; condition { propertyIs $entry-id item.id } : ; set true found.hit
+   )
+  ) }
+ ]
+ $found.hit
+)
+; to scope.set-collection (
+ -- Immediately persists the active session's Collection bookmarks without marking session-dirty and updates the sidebar card
+ ; to { next-list } $argv
+ ; to norm [ match
+  { $normalizeSessionCollection : !normalizeSessionCollection $next-list }
+  { [ !window.Array.isArray $next-list ] : $next-list }
+  { true : {} }
+ ]
+ ; set $norm scope.collection
+ !scope.sync-workspace-summary
+ [ match
+  { [ and $scope.session-id $setSessionCollection ] : !setSessionCollection $data $window $scope.session-id $norm }
+ ]
+ $norm
+)
+; to scope.toggle-collection-item (
+ -- Adds or removes a cell bookmark in the active session's Collection and persists immediately
+ ; to { item } $argv
+ !scope.ensure-session
+ ; to entry-id !scope.build-collection-entry-id $item.laneId $item.tableId $item.rowId $item.colId
+ ; to exists !scope.is-cell-collected $item.laneId $item.tableId $item.rowId $item.colId
+ ; to cur [ match { [ !window.Array.isArray $scope.collection ] : $scope.collection } { true : {} } ]
+ [ match
+  { $exists (
+   ; to next {}
+   ; each $cur (
+    ; to { entry } $argv
+    ; to is-same-entry [ propertyIs $entry-id entry.id ]
+    ; condition { propertyIs false is-same-entry } : !next.push $entry
+   )
+   !scope.set-collection $next
+   ; object { collected false } { id $entry-id }
+  ) }
+  { true (
+   ; to stamped [ match
+    { [ and $window.Reflect.construct $window.Date ] (
+     ; to now-dt !window.Reflect.construct $window.Date {}
+     !now-dt.toISOString
+    ) }
+    { true : '' }
+   ]
+   ; to new-entry [ object
+    { id $entry-id }
+    { laneId $item.laneId }
+    { laneTitle [ match { $item.laneTitle : $item.laneTitle } { true : $item.laneId } ] }
+    { packageId [ match { $item.packageId : $item.packageId } { true : default } ] }
+    { tableId $item.tableId }
+    { tableName [ match { $item.tableName : $item.tableName } { true : $item.tableId } ] }
+    { rowId $item.rowId }
+    { rowNumber [ match { [ propertyIsGreaterThan 0 item.rowNumber ] : $item.rowNumber } { true : 0 } ] }
+    { colId $item.colId }
+    { colName [ match { $item.colName : $item.colName } { true : $item.colId } ] }
+    { valuePreview [ match { $item.valuePreview : $item.valuePreview } { true : '' } ] }
+    { ghost false }
+    { collectedAt [ match { $item.collectedAt : $item.collectedAt } { true : $stamped } ] }
+   ]
+   ; to next {}
+   ; each $cur (
+    ; to { entry } $argv
+    !next.push $entry
+   )
+   !next.push $new-entry
+   !scope.set-collection $next
+   ; object { collected true } { id $entry-id } { item $new-entry }
+  ) }
+ ]
+)
+; to scope.remove-collection-item (
+ -- Removes a bookmark by entry ID from the active session's Collection
+ ; to { entry-id } $argv
+ ; to cur [ match { [ !window.Array.isArray $scope.collection ] : $scope.collection } { true : {} } ]
+ ; to next {}
+ ; each $cur (
+  ; to { entry } $argv
+  ; to is-same-entry [ propertyIs $entry-id entry.id ]
+  ; condition { propertyIs false is-same-entry } : !next.push $entry
+ )
+ !scope.set-collection $next
+)
+; to scope.update-collection-item (
+ -- Updates cached metadata or ghost flag on a Collection bookmark when changed
+ ; to { entry-id patch } $argv
+ ; to cur [ match { [ !window.Array.isArray $scope.collection ] : $scope.collection } { true : {} } ]
+ ; to changed ; object { hit false }
+ ; to next {}
+ ; each $cur (
+  ; to { entry } $argv
+  [ match
+   { [ propertyIs $entry-id entry.id ] (
+    ; to updated [ object
+     { id $entry.id }
+     { laneId $entry.laneId }
+     { laneTitle [ match { $patch.laneTitle : $patch.laneTitle } { true : $entry.laneTitle } ] }
+     { packageId [ match { $patch.packageId : $patch.packageId } { true : $entry.packageId } ] }
+     { tableId $entry.tableId }
+     { tableName [ match { $patch.tableName : $patch.tableName } { true : $entry.tableName } ] }
+     { rowId $entry.rowId }
+     { rowNumber [ match { [ propertyIsGreaterThan 0 patch.rowNumber ] : $patch.rowNumber } { true : $entry.rowNumber } ] }
+     { colId $entry.colId }
+     { colName [ match { $patch.colName : $patch.colName } { true : $entry.colName } ] }
+     { valuePreview [ match { [ propertyIs undefined patch.valuePreview ] : $entry.valuePreview } { true : $patch.valuePreview } ] }
+     { ghost [ match { [ propertyIs true patch.ghost ] : true } { [ propertyIs false patch.ghost ] : false } { true : [ propertyIs true entry.ghost ] } ] }
+     { collectedAt $entry.collectedAt }
+    ]
+    ; to same-ghost [ propertyIs $entry.ghost updated.ghost ]
+    ; to same-ltitle [ propertyIs $entry.laneTitle updated.laneTitle ]
+    ; to same-tname [ propertyIs $entry.tableName updated.tableName ]
+    ; to same-cname [ propertyIs $entry.colName updated.colName ]
+    ; to same-rnum [ propertyIs $entry.rowNumber updated.rowNumber ]
+    ; to same-prev [ propertyIs $entry.valuePreview updated.valuePreview ]
+    ; to same-pkg [ propertyIs $entry.packageId updated.packageId ]
+    ; condition { propertyIs false same-ghost } : ; set true changed.hit
+    ; condition { propertyIs false same-ltitle } : ; set true changed.hit
+    ; condition { propertyIs false same-tname } : ; set true changed.hit
+    ; condition { propertyIs false same-cname } : ; set true changed.hit
+    ; condition { propertyIs false same-rnum } : ; set true changed.hit
+    ; condition { propertyIs false same-prev } : ; set true changed.hit
+    ; condition { propertyIs false same-pkg } : ; set true changed.hit
+    !next.push $updated
+   ) }
+   { true : !next.push $entry }
+  ]
+ )
+ ; condition { propertyIs true changed.hit } : !scope.set-collection $next
+)
+; to scope.show-collection-ghost-modal (
+ -- Marks a bookmark as a ghost in the Collection list and explains why it cannot be opened without opening a closed lane
+ ; to { item message } $argv
+ !scope.update-collection-item $item.id [ object { ghost true } ]
+ [ match
+  { $confirm-modal.open (
+   !confirm-modal.open [ object
+    { title 'Bookmarked Cell Unavailable' }
+    { message $message }
+    { cancel-label Close }
+    { confirm-label 'Remove bookmark' }
+    { require-agreement false }
+    { on-confirm (
+     !scope.remove-collection-item $item.id
+    ) }
+   ]
+  ) }
+ ]
+)
+; to scope.navigate-to-collection-item (
+ -- Verifies package, lane, table, column, and row existence before opening a closed lane; jumps to the cell or marks ghost + shows modal
+ ; to { item } $argv
+ [ match
+  { [ and $item $item.laneId $item.tableId $item.rowId $item.colId ] (
+   !scope.ensure-session
+   ; to try-get-pkg-meta (
+    ; to { pkg-id } $argv
+    ; try (
+     [ match
+      { $getPackageMeta : !getPackageMeta $data $pkg-id }
+      { true : null }
+     ]
+    ) : null
+   )
+   ; to access !checkLaneAccess $data $scope.open-package-ids $item.laneId
+   [ match
+    { [ propertyIs false access.allowed ] (
+     ; to pkg-meta !try-get-pkg-meta $access.packageId
+     [ match
+      { $pkg-meta (
+       !package-modal.open-unlock-package [ object
+        { package-id $access.packageId }
+        { set-active false }
+        { on-opened (
+         !scope.navigate-to-collection-item $item
+        ) }
+       ]
+       false
+      ) }
+      { true (
+       !scope.show-collection-ghost-modal $item [ ; add 'Package "' ; add $access.packageId '" was not found or has been deleted.' ]
+       false
+      ) }
+     ]
+    ) }
+    { true (
+     ; to existing [ get scope.by-id $item.laneId ]
+     ; to open-ready [ and { $existing } { [ propertyIs false existing.is-locked ] } ]
+     ; to check-info [ match
+      { $open-ready (
+       [ match
+        { $existing.load-task.wait : !existing.load-task.wait }
+       ]
+       ; to dv-tables [ match { $existing.notebook.data-view.tables : $existing.notebook.data-view.tables } { true : {} } ]
+       ; object { laneExists true } { laneTitle $existing.title } { packageId $existing.package-id } { tables $dv-tables }
+      ) }
+      { true (
+       !scope.load-catalog
+       ; to cat-entry [ get scope.catalog $item.laneId ]
+       ; to lane-data !data.namespace $item.laneId
+       ; to stored-title !lane-data.get title
+       ; to has-title [ match
+        { [ propertyIs null stored-title ] : false }
+        { [ propertyIs undefined stored-title ] : false }
+        { [ propertyIs '' stored-title ] : false }
+        { true : true }
+       ]
+       ; to loaded-tables !loadLaneTables $data $lane-data $item.laneId [ object { openPackageIds $scope.open-package-ids } ]
+       ; to lane-exists [ match
+        { $cat-entry : true }
+        { $has-title : true }
+        { [ propertyIsGreaterThan 0 loaded-tables.length ] : true }
+        { true : false }
+       ]
+       ; to live-title [ match
+        { $has-title : $stored-title }
+        { $cat-entry.title : $cat-entry.title }
+        { $item.laneTitle : $item.laneTitle }
+        { true : $item.laneId }
+       ]
+       ; to live-pkg [ match
+        { $cat-entry.packageId : $cat-entry.packageId }
+        { $access.packageId : $access.packageId }
+        { true : $item.packageId }
+       ]
+       ; object { laneExists $lane-exists } { laneTitle $live-title } { packageId $live-pkg } { tables $loaded-tables }
+      ) }
+     ]
+     ; to lane-lbl [ match { $check-info.laneTitle : $check-info.laneTitle } { $item.laneTitle : $item.laneTitle } { true : $item.laneId } ]
+     ; to tbl-lbl [ match { $item.tableName : $item.tableName } { true : $item.tableId } ]
+     ; to col-lbl [ match { $item.colName : $item.colName } { true : $item.colId } ]
+     [ match
+      { [ propertyIs false check-info.laneExists ] (
+       !scope.show-collection-ghost-modal $item [ ; add 'Lane "' ; add $lane-lbl '" was not found or has been deleted.' ]
+       false
+      ) }
+      { true (
+       ; to tbl-box ; object { tbl null }
+       ; each $check-info.tables (
+        ; to { t } $argv
+        ; condition { propertyIs $item.tableId t.id } : ; set $t tbl-box.tbl
+       )
+       ; to tbl $tbl-box.tbl
+       [ match
+        { [ propertyIs null tbl ] (
+         !scope.show-collection-ghost-modal $item [ ; add 'Table "' ; add $tbl-lbl ; add '" was deleted from lane "' ; add $lane-lbl '".' ]
+         false
+        ) }
+        { [ propertyIs true tbl.remote.accessDenied ] (
+         ; to owner-acc !checkLaneAccess $data $scope.open-package-ids $tbl.remote.laneId
+         [ match
+          { [ propertyIs false owner-acc.allowed ] (
+           ; to owner-pkg !try-get-pkg-meta $owner-acc.packageId
+           [ match
+            { $owner-pkg (
+             !package-modal.open-unlock-package [ object
+              { package-id $owner-acc.packageId }
+              { set-active false }
+              { on-opened (
+               !scope.navigate-to-collection-item $item
+              ) }
+             ]
+             false
+            ) }
+            { true (
+             !scope.show-collection-ghost-modal $item [ ; add 'Owner package for table "' ; add $tbl.name '" was deleted.' ]
+             false
+            ) }
+           ]
+          ) }
+          { true (
+           !scope.show-collection-ghost-modal $item [ ; add 'Table "' ; add $tbl.name '" is inaccessible.' ]
+           false
+          ) }
+         ]
+        ) }
+        { [ propertyIs true tbl.remote.missing ] (
+         !scope.show-collection-ghost-modal $item [ ; add 'Source table for imported table "' ; add $tbl.name '" was deleted from its owner lane.' ]
+         false
+        ) }
+        { true (
+         ; to col-box ; object { col null }
+         ; each $tbl.columns (
+          ; to { c } $argv
+          ; condition { propertyIs $item.colId c.id } : ; set $c col-box.col
+         )
+         ; to col $col-box.col
+         [ match
+          { [ propertyIs null col ] (
+           !scope.show-collection-ghost-modal $item [ ; add 'Column "' ; add $col-lbl ; add '" was deleted from table "' ; add $tbl.name '".' ]
+           false
+          ) }
+          { true (
+           ; to row-box ; object { row null } { row-num 0 }
+           ; each $tbl.rows (
+            ; to { r idx } $argv
+            ; condition { propertyIs $item.rowId r.id } (
+             ; set $r row-box.row
+             ; set [ ; add $idx 1 ] row-box.row-num
+            )
+           )
+           ; to row $row-box.row
+           [ match
+            { [ propertyIs null row ] (
+             ; to row-num-str [ match { [ propertyIsGreaterThan 0 item.rowNumber ] : $item.rowNumber } { true : '?' } ]
+             !scope.show-collection-ghost-modal $item [ ; add 'Row #' ; add $row-num-str ; add ' was deleted from table "' ; add $tbl.name '".' ]
+             false
+            ) }
+            { true (
+             ; to raw-val [ get row.values $col.id ]
+             ; to val-preview [ match
+              { $formatCellInputValue : !formatCellInputValue $raw-val $col [ object { tables $check-info.tables } ] }
+              { [ propertyIs null raw-val ] : '' }
+              { [ propertyIs undefined raw-val ] : '' }
+              { true : ; add '' $raw-val }
+             ]
+             ; to live-col-name [ match
+              { $col.name : $col.name }
+              { true : $col.id }
+             ]
+             !scope.update-collection-item $item.id [ object
+              { laneTitle $lane-lbl }
+              { packageId $check-info.packageId }
+              { tableName $tbl.name }
+              { rowNumber $row-box.row-num }
+              { colName $live-col-name }
+              { valuePreview $val-preview }
+              { ghost false }
+             ]
+             ; to target-lane !scope.navigate-to-lane-table $item.laneId $tbl.id $tbl.name
+             [ match
+              { $target-lane.load-task.wait : !target-lane.load-task.wait }
+             ]
+             [ match
+              { $target-lane.notebook.data-view.navigate-to-cell : !target-lane.notebook.data-view.navigate-to-cell $tbl.id $row.id $col.id }
+             ]
+             true
+            ) }
+           ]
+          ) }
+         ]
+        ) }
+       ]
+      ) }
+     ]
+    ) }
+   ]
+  ) }
+  { true : false }
  ]
 )
 ; to scope.notify-table-dependents (
