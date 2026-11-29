@@ -2,10 +2,14 @@
 const http = require('http')
 const fs = require('fs')
 const path = require('path')
+const { createHash } = require('node:crypto')
+const { promisify } = require('node:util')
 const zlib = require('node:zlib')
 
 const rootDir = path.resolve('.')
 const indexPath = path.join(rootDir, 'index.html')
+const sourcesDir = path.join(rootDir, 'src')
+const gzipBuffer = promisify(zlib.gzip)
 
 // Machine-local settings live in .env.local beside the app. Explicit process
 // environment (systemd Environment=, shell exports, CLI flags) always wins.
@@ -37,6 +41,9 @@ function loadEnvLocal(filePath) {
  }
 }
 loadEnvLocal(path.join(rootDir, '.env.local'))
+const vaultKeyFilePath = process.env.CC_VAULT_KEY_FILE
+ ? path.resolve(process.env.CC_VAULT_KEY_FILE)
+ : null
 
 function resolveEnvNumber(raw, fallback, label, options = {}) {
  if (raw === undefined || raw === null || String(raw).trim() === '') return fallback
@@ -130,6 +137,80 @@ const mimeTypes = {
 
 const compressibleExtensions = new Set(['.html', '.js', '.mjs', '.fs', '.css', '.json', '.webmanifest', '.svg'])
 
+function matchesEtag(req, etag) {
+ const validators = String(req.headers['if-none-match'] || '').split(',')
+ return validators.some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.slice(2))
+}
+
+let cachedAppSources
+
+async function serveAppSources(req, res, { acceptsGzip, isAllowedLocalOrigin }) {
+ const contentType = 'application/json; charset=utf-8'
+ function sendError(status, error, headers = {}) {
+  res.writeHead(status, { 'Content-Type': contentType, 'Cache-Control': 'no-store', ...headers })
+  return res.end(JSON.stringify({ ok: false, error }))
+ }
+
+ if (!isAllowedLocalOrigin(req)) {
+  return sendError(403, 'Forbidden Origin')
+ }
+ if (req.method !== 'GET' && req.method !== 'HEAD') {
+  return sendError(405, 'Method not allowed', { Allow: 'GET, HEAD' })
+ }
+
+ let entry
+ try {
+  const files = await fs.promises.readdir(sourcesDir, { withFileTypes: true })
+  const names = files
+   .filter(file => file.isFile() && !file.name.startsWith('.') && file.name.endsWith('.fs') &&
+    path.join(sourcesDir, file.name) !== vaultKeyFilePath)
+   .map(file => file.name)
+   .sort()
+  const fingerprint = await Promise.all(names.map(async name => {
+   const stat = await fs.promises.stat(path.join(sourcesDir, name))
+   return [name, stat.size, stat.mtimeMs]
+  }))
+  const digest = createHash('sha256').update(JSON.stringify(fingerprint)).digest('hex')
+  const etag = `W/"${digest}"`
+  const headers = {
+   'Content-Type': contentType,
+   'Cache-Control': 'no-cache',
+   ETag: etag,
+   Vary: 'Accept-Encoding',
+  }
+  if (matchesEtag(req, etag)) {
+   res.writeHead(304, headers)
+   return res.end()
+  }
+
+  if (cachedAppSources?.etag !== etag) {
+   const json = Promise.all(names.map(async name => [
+    `/src/${name}`, await fs.promises.readFile(path.join(sourcesDir, name), 'utf8'),
+   ])).then(pairs => Buffer.from(JSON.stringify({ ok: true, sources: Object.fromEntries(pairs) })))
+   cachedAppSources = { etag, json }
+  }
+  entry = cachedAppSources
+  const json = await entry.json
+  if (req.method === 'HEAD') {
+   res.writeHead(200, { ...headers, 'Content-Length': json.length })
+   return res.end()
+  }
+  let body = json
+  if (json.length >= 1024 && acceptsGzip(req)) {
+   entry.gzip ??= gzipBuffer(json)
+   body = await entry.gzip
+   headers['Content-Encoding'] = 'gzip'
+  }
+  res.writeHead(200, { ...headers, 'Content-Length': body.length })
+  return res.end(body)
+ }
+ catch (err) {
+  if (entry && cachedAppSources === entry) cachedAppSources = undefined
+  console.error('Failed to bundle app sources:', err)
+  return sendError(500, 'Could not load app sources')
+ }
+}
+
 function serveFile(filePath, req, res, stat, acceptsGzip) {
  const ext = path.extname(filePath).toLowerCase()
  const etag = `W/"${stat.size.toString(16)}-${stat.mtimeMs.toString(16)}"`
@@ -142,12 +223,9 @@ function serveFile(filePath, req, res, stat, acceptsGzip) {
  if (compressible) {
   headers.Vary = 'Accept-Encoding'
  }
- if (req.method === 'GET' || req.method === 'HEAD') {
-  const validators = String(req.headers['if-none-match'] || '').split(',')
-  if (validators.some(value => value.trim() === '*' || value.trim().replace(/^W\//, '') === etag.slice(2))) {
-   res.writeHead(304, headers)
-   return res.end()
-  }
+ if ((req.method === 'GET' || req.method === 'HEAD') && matchesEtag(req, etag)) {
+  res.writeHead(304, headers)
+  return res.end()
  }
  if (req.method === 'HEAD') {
   res.writeHead(200, { ...headers, 'Content-Length': stat.size })
@@ -189,8 +267,12 @@ function serveFile(filePath, req, res, stat, acceptsGzip) {
  .on('error', onError)
 }
 
-function handleIncomingRequest(req, res, acceptsGzip) {
+function handleIncomingRequest(req, res, security) {
+ const { acceptsGzip } = security
  const reqPathname = (req.url || '/').split('?')[0]
+ if (reqPathname === '/api/app-sources') {
+  return serveAppSources(req, res, security)
+ }
  if (reqPathname === '/api/fs' || reqPathname.startsWith('/api/fs/')) {
   return Promise.all([fsApiPromise, dataProxyPromise])
    .then(([{ handleFsApiRequest }, { secretStore }]) => handleFsApiRequest(req, res, { secretStore, disableSessionDirs }))
@@ -253,9 +335,6 @@ function handleIncomingRequest(req, res, acceptsGzip) {
  const reqPath = (req.url === '/' ? '/index.html' : req.url.split('?')[0])
  const filePath = path.resolve(rootDir, '.' + reqPath)
 
- const vaultKeyFilePath = process.env.CC_VAULT_KEY_FILE
-  ? path.resolve(process.env.CC_VAULT_KEY_FILE)
-  : null
  if (
   (!filePath.startsWith(rootDir + path.sep) && filePath !== rootDir) ||
   (vaultKeyFilePath && filePath === vaultKeyFilePath) ||
@@ -282,8 +361,8 @@ function handleIncomingRequest(req, res, acceptsGzip) {
 
 const server = http.createServer((req, res) => {
  httpSecurityPromise
-  .then(({ acceptsGzip, isAllowedLocalHost }) => {
-   if (!isAllowedLocalHost(req, { requireHost: true })) {
+  .then(security => {
+   if (!security.isAllowedLocalHost(req, { requireHost: true })) {
     const reqPathname = (req.url || '/').split('?')[0]
     if (reqPathname === '/api' || reqPathname.startsWith('/api/')) {
      res.writeHead(403, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' })
@@ -295,7 +374,7 @@ const server = http.createServer((req, res) => {
     }
     return
    }
-   handleIncomingRequest(req, res, acceptsGzip)
+   return handleIncomingRequest(req, res, security)
   })
   .catch(err => {
    if (!res.headersSent) {

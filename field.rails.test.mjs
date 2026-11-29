@@ -1871,6 +1871,11 @@ test('Default #383838 scrollbar styling, live interface.scrollbarColor preferenc
    Reflect,
    innerHeight: 600,
    decodeURIComponent,
+   localStorage: {
+    getItem: key => themeStorage.get(key) ?? null,
+    setItem: (key, value) => themeStorage.set(key, String(value)),
+    removeItem: key => themeStorage.delete(key),
+   },
    crypto: { randomUUID: () => `sb-uuid-${++uuid}` },
    history: { pushState(_s, _t, url) { mockWindow.location.pathname = url } },
    location: { pathname: initialPathname, search: '', hash: '' },
@@ -1898,6 +1903,7 @@ test('Default #383838 scrollbar styling, live interface.scrollbarColor preferenc
   return { f, mockHtml, mockBody, mockWindow }
  }
 
+ const themeStorage = new Map()
  try {
   // 1. Pre-existing legacy preferences lane without interface.scrollbarColor in KV
   const rootKv = createMockKV()
@@ -1953,8 +1959,46 @@ test('Default #383838 scrollbar styling, live interface.scrollbarColor preferenc
   assert.equal(boot.mockHtml.style.getPropertyValue('--scrollbar-thumb-color'), '#66ccff')
   assert.equal(boot.mockHtml.style.getPropertyValue('--scrollbar-track-color'), '#101820')
 
-  // Re-opening already-selected preferences lane does NOT duplicate or overwrite custom scrollbarColor
   await laneControl.close(legacyPrefId)
+  // Cached styles apply synchronously, and init joins both startup tasks.
+  const cachedBoot = createRuntime('/')
+  await cachedBoot.f.run(parse(mainSource, '/src/main.fs'))
+  const reloading = cachedBoot.f.state['lane-control']
+  cachedBoot.mockBody.style.backgroundColor = ''
+  cachedBoot.mockHtml.style.scrollbarColor = ''
+  const sync = Promise.withResolvers()
+  const syncStarted = Promise.withResolvers()
+  const preferences = Promise.withResolvers()
+  const preferencesStarted = Promise.withResolvers()
+  reloading.sync = () => { syncStarted.resolve(); return sync.promise }
+  const applyPreferences = reloading['apply-preferences']
+  reloading['apply-preferences'] = async () => {
+   preferencesStarted.resolve()
+   await preferences.promise
+   return applyPreferences()
+  }
+  let initialized = false
+  const init = Promise.resolve(reloading.init()).then(() => { initialized = true })
+  try {
+   assert.equal(cachedBoot.mockBody.style.backgroundColor, '#1b222c')
+   assert.equal(cachedBoot.mockHtml.style.scrollbarColor, '#66ccff #101820')
+   await Promise.race([
+    Promise.all([syncStarted.promise, preferencesStarted.promise]),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('Startup tasks did not overlap')), 1000).unref()),
+   ])
+   assert.equal(initialized, false)
+   sync.resolve()
+   await new Promise(resolve => setImmediate(resolve))
+   assert.equal(initialized, false)
+  }
+  finally {
+   sync.resolve()
+   preferences.resolve()
+   await init
+  }
+  assert.equal(reloading.preferences.interface.scrollbarColor, '#66ccff #101820')
+
+  // Re-opening already-selected preferences lane does NOT duplicate or overwrite custom scrollbarColor
   await laneControl['open-preferences-lane']()
   assert.deepEqual(boot.f.state.lanes[0].notebook.lines, [
    '; to interface ; object',
@@ -1976,6 +2020,9 @@ test('Default #383838 scrollbar styling, live interface.scrollbarColor preferenc
    '; to interface ; object',
    '; to interface.scrollbarColor #383838',
   ])
+  await laneControl['set-preferences-lane'](null)
+  assert.equal(boot.mockWindow.localStorage.getItem('civil-command.preferences.backgroundColor'), null)
+  assert.equal(boot.mockWindow.localStorage.getItem('civil-command.preferences.scrollbarColor'), null)
  }
  finally {
   globalThis.fetch = origFetch
@@ -2249,6 +2296,18 @@ test('Top-rail clock placement after chips, searchable timezone selector, and Pr
   }
  }
  const rootKv = createMockKV()
+ const clockKeys = ['clock-timezone', 'clock-hour-format', 'clock-show-seconds']
+ const clockBatches = []
+ const clockReads = []
+ const originalGet = rootKv.get
+ rootKv.get = async key => {
+  if (clockKeys.includes(key)) clockReads.push(key)
+  return originalGet(key)
+ }
+ rootKv.getMany = keys => {
+  if (keys.some(key => clockKeys.includes(key))) clockBatches.push(keys)
+  return Promise.all(keys.map(originalGet))
+ }
  const makeMemStorage = () => {
   const m = new Map()
   return {
@@ -2349,6 +2408,36 @@ test('Top-rail clock placement after chips, searchable timezone selector, and Pr
 
   const lc = f.state['lane-control']
   const rails = lc.rails
+  assert.deepEqual(clockBatches, [clockKeys])
+  assert.deepEqual(clockReads, [])
+  clockBatches.length = 0
+  const localClock = mockWindow.localStorage
+  localClock.setItem('clock-timezone', 'Asia/Tokyo')
+  localClock.setItem('clock-hour-format', '24h')
+  localClock.setItem('clock-show-seconds', 'true')
+  kv.set('clock-timezone', '')
+  kv.set('clock-hour-format', undefined)
+  kv.set('clock-show-seconds', false)
+  await lc['load-clock-timezone']()
+  assert.deepEqual(clockBatches, [clockKeys])
+  assert.deepEqual(clockReads, [])
+  assert.equal(lc['clock-timezone'], 'Asia/Tokyo')
+  assert.equal(lc['clock-hour-format'], '24h')
+  assert.equal(lc['clock-show-seconds'], false)
+
+  // Without the batch helper, use single reads and still fall back per key.
+  f.state.kvGetMany = undefined
+  kv.set('clock-show-seconds', null)
+  await lc['load-clock-timezone']()
+  assert.deepEqual(clockBatches, [clockKeys])
+  assert.deepEqual(clockReads, clockKeys)
+  assert.equal(lc['clock-show-seconds'], true)
+  f.state.kvGetMany = DATA_RUNTIME_ENV.kvGetMany
+  for (const key of clockKeys) {
+   kv.delete(key)
+   localClock.removeItem(key)
+  }
+  await lc['load-clock-timezone']()
   await lc['confirm-session-data-dir']('')
 
   // 1. Clock chip starts at the far right of top-rail; stays last after chips are added

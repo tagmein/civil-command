@@ -10,6 +10,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black">
   <meta name="apple-mobile-web-app-title" content="Civil Command">
+  <link rel="preload" href="/api/app-sources" as="fetch" crossorigin="same-origin">
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="icon" href="/favicon.ico" sizes="any">
   <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
@@ -10017,7 +10018,7 @@
     evaluateTableFilter,
     extractTimezoneNames,
     fetchRowOptionsPage,
-    field,
+    field as createField,
     filterRowOptions,
     filterTableRows,
     filterTimezoneOptions,
@@ -10268,6 +10269,17 @@
     trackStoryExportTableCall,
     trackStoryImportCall
    } from '/story.mjs'
+   let sourceCache
+   try {
+    const response = await fetch('/api/app-sources', { credentials: 'same-origin' })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const { ok, sources } = await response.json()
+    if (ok && sources) sourceCache = new Map(Object.entries(sources))
+   }
+   catch (err) {
+    console.warn('App source bundle unavailable; loading scripts individually:', err)
+   }
+   const field = initialState => createField(initialState, { sourceCache })
    const main = field({
     CELL_FLAGS,
     DEFAULT_PACKAGE_ID,

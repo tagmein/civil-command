@@ -1223,6 +1223,7 @@ export function field(initialState={}, options={}) {
    ? createExecutionBudget(limits)
    : null
  const disallowLoad = Boolean(options && options.disallowLoad)
+ const { sourceCache } = options
  const runtimeState = {
   callDepth: Number.isInteger(options.initialCallDepth) ? options.initialCallDepth : 0,
   totalLoads: 0,
@@ -1870,14 +1871,15 @@ export function field(initialState={}, options={}) {
    if (hasPositiveLimit(limits.maxTotalLoads) && runtimeState.totalLoads > limits.maxTotalLoads) {
     throw makeLimitExceededError(`Maximum FieldScript total loads (${limits.maxTotalLoads}) exceeded`, 'maxTotalLoads')
    }
-   const scriptText = await (
-    await fetch(scriptPath)
-   ).text()
-   const program = parse(scriptText, scriptPath, 0, { limits })
    const nextDepth = frameDepth + 1
    if (hasPositiveLimit(limits.maxCallDepth) && nextDepth > limits.maxCallDepth) {
     throw makeLimitExceededError(`Maximum FieldScript call stack depth (${limits.maxCallDepth}) exceeded`, 'maxCallDepth')
    }
+   const cachedText = sourceCache instanceof Map
+    ? sourceCache.get(normPath)
+    : sourceCache && Object.hasOwn(sourceCache, normPath) ? sourceCache[normPath] : undefined
+   const scriptText = typeof cachedText === 'string' ? cachedText : await (await fetch(scriptPath)).text()
+   const program = parse(scriptText, scriptPath, 0, { limits })
    const child = createScope(createChildScopeState(state), [], { depth: nextDepth, loadStack: nextLoadStack })
    return child.run(program, vars)
   }
