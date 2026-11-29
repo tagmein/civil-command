@@ -35,6 +35,7 @@ import {
  addTableRow,
  checkExportTargetsAccess,
  checkLaneAccess,
+ compactLaneChunks,
  clearTableRows,
  collectLaneSyncBundle,
  computeLaneScriptHash,
@@ -144,6 +145,7 @@ export function resolveAgentRootKv(rootKvOrOptions = null) {
   basePath: opts.basePath || null,
   switchable: true,
   headers: opts.headers || null,
+  sessionToken: opts.sessionToken,
   proxyCapabilities: opts.proxyCapabilities !== false,
  })
 }
@@ -1331,6 +1333,40 @@ export async function agentCreateLane(rootKv, options = {}) {
   packageId,
   records,
  }
+}
+
+async function agentCompactLaneChunks(rootKv, options) {
+ const query = typeof options.laneId === 'string' ? options.laneId.trim() : ''
+ const all = options.all === true
+ if (all === Boolean(query)) {
+  return { ok: false, error: 'Specify either laneId or all: true' }
+ }
+
+ const resolved = await agentResolveSessionAndLane(rootKv, { ...options, laneId: query })
+ const { sessionKv, openPackageIds } = resolved
+ const laneIds = all ? [...new Set(resolved.catalog.map(lane => lane.id))] : [resolved.laneId]
+ for (const laneId of laneIds) {
+  const { allowed } = await checkLaneAccess(sessionKv, openPackageIds, laneId)
+  if (!allowed) {
+   return { ok: false, accessDenied: true, error: 'Access denied: lane belongs to a locked or unopened package' }
+  }
+ }
+
+ const results = []
+ for (const laneId of laneIds) {
+  const out = await compactLaneChunks(sessionKv, laneId)
+  results.push(out)
+  if (options.notify === true && out.compactedKeys > 0) {
+   options.eventHub.emit({
+    type: 'lane-updated',
+    sessionId: resolved.activeSession?.id || null,
+    dataDir: resolved.dataDir,
+    laneId,
+    action: 'compact-chunks',
+   })
+  }
+ }
+ return all ? { ok: true, lanes: results } : results[0]
 }
 
 export async function agentConfigureLane(rootKv, options = {}) {
@@ -2838,6 +2874,18 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
    }
    const body = await readJsonBody(req)
    const out = await agentConfigureLane(rootKv, { ...body, eventHub })
+   return sendJson(res, out.ok ? 200 : (out.accessDenied ? 403 : 400), out)
+  }
+
+  if (pathname === '/api/agent/lane/compact') {
+   if (method !== 'POST') {
+    return sendJson(res, 405, { ok: false, error: 'Method not allowed' })
+   }
+   if (!hasJsonContentType(req)) {
+    return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
+   }
+   const body = await readJsonBody(req)
+   const out = await agentCompactLaneChunks(rootKv, { ...body, eventHub })
    return sendJson(res, out.ok ? 200 : (out.accessDenied ? 403 : 400), out)
   }
 

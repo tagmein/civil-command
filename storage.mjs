@@ -183,15 +183,15 @@ export function splitUtf8Chunks(str, maxBytes = MAX_KV_VALUE_BYTES) {
  return chunks
 }
 
-export async function kvDelete(kv, key) {
+export async function kvDelete(kv, key, opts = null) {
  if (!kv) {
   return
  }
  if (typeof kv.delete === 'function') {
-  await kv.delete(key)
+  await kv.delete(key, opts)
   return
  }
- await kv.set(key, '')
+ await kv.set(key, '', opts)
 }
 
 function enqueueWrite(kv, key, fn) {
@@ -281,8 +281,11 @@ export async function kvGetChunked(kv, key) {
 
 export async function kvGetChunkedMany(kv, keys) {
  const targetKv = unwrapKv(kv)
+ return readChunkedValues(targetKv, keys, await kvGetMany(targetKv, keys))
+}
+
+async function readChunkedValues(targetKv, keys, raws) {
  const cache = targetKv && typeof targetKv === 'object' ? getKvMap(chunkCountCache, targetKv) : null
- const raws = await kvGetMany(targetKv, keys)
  const chunkKeys = []
  const manifests = []
  const values = raws.map((raw, i) => {
@@ -314,31 +317,27 @@ async function kvSetChunkedUnlocked(kv, key, rawString, maxBytes = MAX_KV_VALUE_
  const targetKv = unwrapKv(kv)
  const str = String(rawString)
  const limit = Math.max(4, Math.floor(Number(maxBytes) || MAX_KV_VALUE_BYTES))
- const cache = targetKv && typeof targetKv === 'object' ? getKvMap(chunkCountCache, targetKv) : null
  const prevCount = await resolvePrevChunkCount(targetKv, key)
+ const chunks = chunksForValue(str, limit)
+ await writeChunkedValue(targetKv, key, str, chunks, prevCount)
+}
 
- if (utf8ByteLength(str) <= limit) {
-  await targetKv.set(key, str)
-  if (prevCount > 0) {
-   const stale = Array.from({ length: prevCount }, (_, i) => i)
-   await mapConcurrent(stale, CONCURRENCY_LIMIT, idx => kvDelete(targetKv, `${key}.chunks/${idx}`))
-  }
-  if (cache) {
-   cache.set(key, 0)
-  }
-  return
- }
+function chunksForValue(raw, maxBytes) {
+ return utf8ByteLength(raw) <= maxBytes ? [] : splitUtf8Chunks(raw, maxBytes)
+}
 
- const chunks = splitUtf8Chunks(str, limit)
- await mapConcurrent(chunks, CONCURRENCY_LIMIT, (chunk, idx) => targetKv.set(`${key}.chunks/${idx}`, chunk))
- await targetKv.set(key, JSON.stringify({ __cc_chunks: 1, n: chunks.length }))
- if (prevCount > chunks.length) {
-  const stale = Array.from({ length: prevCount - chunks.length }, (_, i) => chunks.length + i)
-  await mapConcurrent(stale, CONCURRENCY_LIMIT, idx => kvDelete(targetKv, `${key}.chunks/${idx}`))
- }
- if (cache) {
-  cache.set(key, chunks.length)
- }
+async function deleteChunkRange(kv, key, start, end, opts) {
+ const stale = Array.from({ length: Math.max(0, end - start) }, (_, i) => start + i)
+ await mapConcurrent(stale, CONCURRENCY_LIMIT, idx => kvDelete(kv, `${key}.chunks/${idx}`, opts))
+ return stale.length
+}
+
+async function writeChunkedValue(kv, key, raw, chunks, prevCount, opts = null) {
+ await mapConcurrent(chunks, CONCURRENCY_LIMIT, (chunk, idx) => kv.set(`${key}.chunks/${idx}`, chunk, opts))
+ await kv.set(key, chunks.length ? JSON.stringify({ __cc_chunks: 1, n: chunks.length }) : raw, opts)
+ const removed = await deleteChunkRange(kv, key, chunks.length, prevCount, opts)
+ getKvMap(chunkCountCache, kv).set(key, chunks.length)
+ return removed
 }
 
 export function kvSetChunked(kv, key, rawString, maxBytes = MAX_KV_VALUE_BYTES) {
@@ -351,10 +350,7 @@ async function kvDeleteChunkedUnlocked(kv, key) {
  const cache = targetKv && typeof targetKv === 'object' ? getKvMap(chunkCountCache, targetKv) : null
  const prevCount = await resolvePrevChunkCount(targetKv, key)
  await kvDelete(targetKv, key)
- if (prevCount > 0) {
-  const indices = Array.from({ length: prevCount }, (_, i) => i)
-  await mapConcurrent(indices, CONCURRENCY_LIMIT, idx => kvDelete(targetKv, `${key}.chunks/${idx}`))
- }
+ await deleteChunkRange(targetKv, key, 0, prevCount)
  if (cache) {
   cache.set(key, 0)
  }
@@ -386,6 +382,17 @@ function packIdsIntoPages(ids, maxBytes = MAX_KV_VALUE_BYTES) {
  return pages
 }
 
+function parseJsonObject(raw) {
+ if (isMissingValue(raw)) return null
+ try {
+  const parsed = JSON.parse(raw)
+  return parsed && typeof parsed === 'object' ? parsed : null
+ }
+ catch {
+  return null
+ }
+}
+
 export async function readPagedIds(kv, basePrefix) {
  const [result] = await readPagedIdsMany(kv, [basePrefix])
  return result
@@ -393,8 +400,12 @@ export async function readPagedIds(kv, basePrefix) {
 
 async function readPagedIdsMany(kv, basePrefixes) {
  const targetKv = unwrapKv(kv)
- const cache = targetKv && typeof targetKv === 'object' ? getKvMap(pagedIndexCache, targetKv) : null
  const indexes = await kvGetChunkedMany(targetKv, basePrefixes.map(prefix => `${prefix}-index`))
+ return readPagedIdPages(targetKv, basePrefixes, indexes)
+}
+
+async function readPagedIdPages(kv, basePrefixes, indexes) {
+ const cache = kv && typeof kv === 'object' ? getKvMap(pagedIndexCache, kv) : null
  const pageKeys = []
  const paged = []
  const results = indexes.map((raw, i) => {
@@ -403,14 +414,8 @@ async function readPagedIdsMany(kv, basePrefixes) {
    cache?.delete(basePrefix)
    return { exists: false, ids: [] }
   }
-  let parsed
-  try {
-   parsed = JSON.parse(raw)
-  }
-  catch {
-   return { exists: false, ids: [] }
-  }
-  if (!parsed || typeof parsed !== 'object') {
+  const parsed = parseJsonObject(raw)
+  if (!parsed) {
    return { exists: false, ids: [] }
   }
   if (Array.isArray(parsed.ids)) {
@@ -426,7 +431,7 @@ async function readPagedIdsMany(kv, basePrefixes) {
   }
   return { exists: false, ids: [] }
  })
- const rawPages = await kvGetChunkedMany(targetKv, pageKeys)
+ const rawPages = await kvGetChunkedMany(kv, pageKeys)
  for (const { i, start, count } of paged) {
   const { ids } = results[i]
   const pageJsons = []
@@ -542,6 +547,21 @@ export function resolveLaneStorage(rootKv, laneData, laneId) {
   legacyKv = unwrappedRoot.namespace(laneId)
  }
  return { kv, legacyKv }
+}
+
+async function readLaneIndexWithLegacy(rootKv, laneData, laneId, legacyKey, base) {
+ const { kv, legacyKv } = resolveLaneStorage(rootKv, laneData, laneId)
+ if (laneId && legacyKv && typeof kv?.getMany === 'function' &&
+     (legacyKv.root === kv || (!laneData && unwrapKv(rootKv) === kv))) {
+  const [legacyRaw, indexRaw] = await kvGetChunkedMany(kv, [`${laneId}.${legacyKey}`, `${base}-index`])
+  const [index] = await readPagedIdPages(kv, [base], [indexRaw])
+  return [kv, legacyKv, legacyRaw, index]
+ }
+ const [legacyRaw, index] = await Promise.all([
+  legacyKv ? legacyKv.get(legacyKey) : null,
+  readPagedIds(kv, base),
+ ])
+ return [kv, legacyKv, legacyRaw, index]
 }
 
 // ---------- Tables split storage & instant migration ----------
@@ -761,11 +781,9 @@ async function loadOwnerReferencedSchemas(kv, ownerLaneId, seedColumns, visitedI
 }
 
 export async function loadLaneTables(rootKv, laneData, laneId, options = {}) {
- const { kv, legacyKv } = resolveLaneStorage(rootKv, laneData, laneId)
- const [legacyRaw, modernTablesIdx] = await Promise.all([
-  legacyKv ? legacyKv.get('tables') : Promise.resolve(null),
-  readPagedIds(kv, laneTablesBase(laneId)),
- ])
+ const [kv, legacyKv, legacyRaw, modernTablesIdx] = await readLaneIndexWithLegacy(
+  rootKv, laneData, laneId, 'tables', laneTablesBase(laneId)
+ )
 
  if (typeof legacyRaw === 'string' && legacyRaw.trim().startsWith('[')) {
   const migrated = parseStoredTables(legacyRaw)
@@ -810,8 +828,12 @@ export async function loadLaneTables(rootKv, laneData, laneId, options = {}) {
   return []
  }
 
- const schemaRaws = await kvGetChunkedMany(kv, modernTablesIdx.ids.map(tableId => tableSchemaKey(laneId, tableId)))
- const tableEntries = schemaRaws.map((schemaRaw, i) => {
+ const tableMetadata = await kvGetChunkedMany(kv, modernTablesIdx.ids.flatMap(tableId => [
+  tableSchemaKey(laneId, tableId),
+  `${tableRowsBase(laneId, tableId)}-index`,
+ ]))
+ const tableEntries = modernTablesIdx.ids.map((tableId, i) => {
+  const schemaRaw = tableMetadata[2 * i]
   if (isMissingValue(schemaRaw)) {
    return null
   }
@@ -822,12 +844,12 @@ export async function loadLaneTables(rootKv, laneData, laneId, options = {}) {
   catch {
    return null
   }
-  const tableId = modernTablesIdx.ids[i]
   const schema = normalizeSchemaRecord(parsedSchema, tableId)
-  return schema ? { tableId, schema } : null
+  return schema ? { tableId, schema, rowIndexRaw: tableMetadata[2 * i + 1] } : null
  })
  const localEntries = tableEntries.filter(entry => entry && !entry.schema.remote)
- const rowIndexes = await readPagedIdsMany(kv, localEntries.map(({ tableId }) => tableRowsBase(laneId, tableId)))
+ const rowIndexes = await readPagedIdPages(kv, localEntries.map(({ tableId }) => tableRowsBase(laneId, tableId)),
+  localEntries.map(({ rowIndexRaw }) => rowIndexRaw))
  const localRowRaws = await kvGetChunkedMany(kv, localEntries.flatMap(({ tableId }, i) =>
   rowIndexes[i].ids.map(rowId => tableRowKey(laneId, tableId, rowId))
  ))
@@ -891,9 +913,10 @@ export async function loadLaneTables(rootKv, laneData, laneId, options = {}) {
   }
 
   try {
-   const [ownerSchemaRaw, ownerRowsIdx] = await Promise.all([
-    kvGetChunked(kv, tableSchemaKey(ownerLaneId, ownerTableId)),
-    readPagedIds(kv, tableRowsBase(ownerLaneId, ownerTableId)),
+   const ownerRowsBase = tableRowsBase(ownerLaneId, ownerTableId)
+   const [ownerSchemaRaw, ownerRowsIndexRaw] = await kvGetChunkedMany(kv, [
+    tableSchemaKey(ownerLaneId, ownerTableId),
+    `${ownerRowsBase}-index`,
    ])
    if (isMissingValue(ownerSchemaRaw)) {
     out.push({
@@ -926,6 +949,7 @@ export async function loadLaneTables(rootKv, laneData, laneId, options = {}) {
     continue
    }
 
+   const [ownerRowsIdx] = await readPagedIdPages(kv, [ownerRowsBase], [ownerRowsIndexRaw])
    const rawOwnerRows = await kvGetChunkedMany(kv, ownerRowsIdx.ids.map(rowId => tableRowKey(ownerLaneId, ownerTableId, rowId)))
    const ownerTableForCoercion = { id: ownerSchema.id, name: ownerSchema.name, columns: ownerSchema.columns, rows: [] }
    const visitedRefIds = new Set([ownerSchema.id])
@@ -1364,6 +1388,103 @@ export function scriptLineKey(laneId, lineId) {
  return `lanes#${encodeKeySegment(laneId)}/script/${encodeKeySegment(lineId)}`
 }
 
+export async function compactLaneChunks(rootKv, laneId, options = {}) {
+ const kv = unwrapKv(rootKv)
+ if (!kv || !laneId) throw new TypeError('A root KV and lane ID are required')
+ const maxBytes = Math.max(4, Math.floor(Number(options.maxBytes) || MAX_KV_VALUE_BYTES))
+ const opts = { skipTriggers: true }
+ const result = { ok: true, laneId, inspectedKeys: 0, compactedKeys: 0, chunksRemoved: 0, pagesRemoved: 0 }
+
+ async function compactValue(key, raw, count) {
+  if (count === null || raw === null) return
+  const chunks = chunksForValue(raw, maxBytes)
+  if (chunks.length < count) {
+   const removed = await writeChunkedValue(kv, key, raw, chunks, count, opts)
+   result.chunksRemoved += removed
+   result.compactedKeys++
+  }
+ }
+
+ function compactIndex(base) {
+  const key = `${base}-index`
+  return enqueueWrite(kv, key, async () => {
+   result.inspectedKeys++
+   const entry = await kv.get(key)
+   const [raw] = await readChunkedValues(kv, [key], [entry])
+   const count = parseChunkManifest(entry)
+   const index = parseJsonObject(raw)
+   if (Array.isArray(index?.ids) || !Number.isInteger(index?.pages) || index.pages < 0) {
+    await compactValue(key, raw, count)
+    return Array.isArray(index?.ids) ? index.ids.map(String) : []
+   }
+
+   const pageKeys = Array.from({ length: index.pages }, (_, i) => `${base}-pages/${i}`)
+   const entries = await kvGetMany(kv, pageKeys)
+   const rawPages = await readChunkedValues(kv, pageKeys, entries)
+   const pages = rawPages.map(parseJsonObject)
+   const ids = pages.filter(Array.isArray).flat().map(String)
+   // Never replace an index using a partial or damaged list of IDs.
+   if (!pages.every(Array.isArray) || (Number.isInteger(index.count) && index.count !== ids.length)) {
+    await compactValue(key, raw, count)
+    return ids
+   }
+   const inline = JSON.stringify({ v: 1, ids })
+   const fitsInline = utf8ByteLength(inline) <= maxBytes
+   const pageJsons = fitsInline ? [] : packIdsIntoPages(ids, maxBytes)
+   if (!fitsInline && pageJsons.length >= index.pages) {
+    await compactValue(key, raw, count)
+    return ids
+   }
+
+   await mapConcurrent(pageJsons, CONCURRENCY_LIMIT, async (pageRaw, i) => {
+     const removed = await writeChunkedValue(kv, pageKeys[i], pageRaw, chunksForValue(pageRaw, maxBytes),
+     parseChunkManifest(entries[i]) ?? 0, opts)
+     result.chunksRemoved += removed
+   })
+   const compactedIndex = fitsInline ? inline : JSON.stringify({ v: 1, count: ids.length, pages: pageJsons.length })
+   const removed = await writeChunkedValue(kv, key, compactedIndex, chunksForValue(compactedIndex, maxBytes), count ?? 0, opts)
+   result.chunksRemoved += removed
+   await mapConcurrent(pageKeys.slice(pageJsons.length), CONCURRENCY_LIMIT, async (pageKey, i) => {
+    await kvDelete(kv, pageKey, opts)
+    const oldCount = parseChunkManifest(entries[pageJsons.length + i]) ?? 0
+    const removed = await deleteChunkRange(kv, pageKey, 0, oldCount, opts)
+    result.chunksRemoved += removed
+    getKvMap(chunkCountCache, kv).delete(pageKey)
+    result.pagesRemoved++
+   })
+   getKvMap(pagedIndexCache, kv).set(base, { pageCount: pageJsons.length, pageJsons })
+   result.compactedKeys++
+   return ids
+  })
+ }
+
+ const [tableIds, lineIds] = await Promise.all([
+  compactIndex(laneTablesBase(laneId)),
+  compactIndex(laneScriptBase(laneId)),
+ ])
+ const tableKeys = await mapConcurrent(new Set(tableIds), 4, async tableId => {
+  const rowIds = await compactIndex(tableRowsBase(laneId, tableId))
+  return [
+   tableSchemaKey(laneId, tableId),
+   tableViewsKey(laneId, tableId),
+   tableUpdatesKey(laneId, tableId),
+   ...rowIds.map(rowId => tableRowKey(laneId, tableId, rowId)),
+  ]
+ })
+ const keys = [...new Set([...tableKeys.flat(), ...lineIds.map(lineId => scriptLineKey(laneId, lineId))])]
+ result.inspectedKeys += keys.length
+ const entries = await kvGetMany(kv, keys)
+ await mapConcurrent(keys.filter((_, i) => parseChunkManifest(entries[i]) !== null), 4, key => enqueueWrite(kv, key, async () => {
+  // Recheck the manifest under the same queue used by ordinary writes.
+  const entry = await kv.get(key)
+  const count = parseChunkManifest(entry)
+  if (count === null) return
+  const [raw] = await readChunkedValues(kv, [key], [entry])
+  await compactValue(key, raw, count)
+ }))
+ return result
+}
+
 let fallbackLineSeq = 0
 export function generateLineId(win) {
  const c = (!win || win === globalThis) ? globalThis.crypto : globalThis.crypto
@@ -1419,11 +1540,9 @@ function serializeScriptLine(record) {
 }
 
 export async function loadLaneScript(rootKv, laneData, laneId, win) {
- const { kv, legacyKv } = resolveLaneStorage(rootKv, laneData, laneId)
- const [legacyRaw, modernIdx] = await Promise.all([
-  legacyKv ? legacyKv.get('script') : Promise.resolve(null),
-  readPagedIds(kv, laneScriptBase(laneId)),
- ])
+ const [kv, legacyKv, legacyRaw, modernIdx] = await readLaneIndexWithLegacy(
+  rootKv, laneData, laneId, 'script', laneScriptBase(laneId)
+ )
 
  if (typeof legacyRaw === 'string' && legacyRaw.length > 0) {
   const parsedLines = parseLegacyScript(legacyRaw)
@@ -2372,18 +2491,7 @@ function sanitizePackageMeta(meta) {
 }
 
 async function readRawPackageMeta(kv, packageId) {
- const targetKv = unwrapKv(kv)
- const raw = await kvGetChunked(targetKv, packageMetaKey(packageId))
- if (isMissingValue(raw)) {
-  return null
- }
- try {
-  const parsed = JSON.parse(raw)
-  return parsed && typeof parsed === 'object' ? parsed : null
- }
- catch {
-  return null
- }
+ return parseJsonObject(await kvGetChunked(kv, packageMetaKey(packageId)))
 }
 
 export async function getPackageMeta(rootKv, packageId) {
@@ -2400,6 +2508,10 @@ export async function getPackageMeta(rootKv, packageId) {
 }
 
 export async function ensureDefaultPackage(rootKv) {
+ return ensureDefaultPackageFromRead(rootKv)
+}
+
+async function ensureDefaultPackageFromRead(rootKv, prefetched = null) {
  const kv = unwrapKv(rootKv)
  if (!kv) {
   return {
@@ -2410,7 +2522,7 @@ export async function ensureDefaultPackage(rootKv) {
    updatedAt: null,
   }
  }
- const existing = await readRawPackageMeta(kv, DEFAULT_PACKAGE_ID)
+ const existing = prefetched ? parseJsonObject(prefetched.meta) : await readRawPackageMeta(kv, DEFAULT_PACKAGE_ID)
  if (existing) {
   return sanitizePackageMeta(existing)
  }
@@ -2423,7 +2535,10 @@ export async function ensureDefaultPackage(rootKv) {
   updatedAt: now,
  }
  await kvSetChunked(kv, packageMetaKey(DEFAULT_PACKAGE_ID), JSON.stringify(meta))
- const idx = await readPagedIds(kv, packageLanesBase(DEFAULT_PACKAGE_ID))
+ const base = packageLanesBase(DEFAULT_PACKAGE_ID)
+ const idx = prefetched
+  ? (await readPagedIdPages(kv, [base], [prefetched.lanesIndex]))[0]
+  : await readPagedIds(kv, base)
  if (!idx.exists) {
   await writePagedIds(kv, packageLanesBase(DEFAULT_PACKAGE_ID), [])
  }
@@ -2444,11 +2559,15 @@ export async function getLanePackageId(rootKv, laneId) {
 }
 
 export async function migrateLegacyCatalog(rootKv) {
+ return migrateLegacyCatalogFromRead(rootKv, undefined)
+}
+
+async function migrateLegacyCatalogFromRead(rootKv, prefetchedRaw) {
  const kv = unwrapKv(rootKv)
  if (!kv) {
   return false
  }
- const raw = await kv.get('lanes')
+ const raw = prefetchedRaw === undefined ? await kv.get('lanes') : prefetchedRaw
  const trimmedRaw = isMissingValue(raw) ? '' : String(raw).trim()
  if (!trimmedRaw.startsWith('{') && !trimmedRaw.startsWith('[')) {
   return false
@@ -2508,7 +2627,7 @@ export async function migrateLegacyCatalog(rootKv) {
  return true
 }
 
-async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', opts = {}) {
+async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', opts = {}, probeLegacyCatalog = false) {
  const cleanId = String(sessionId || '').trim()
  const registryKv = resolveRegistryKv(rootKv)
  let meta = null
@@ -2546,7 +2665,18 @@ async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', op
  }
 
  const sessionKv = resolveSessionKv(rootKv, dataDir)
- await ensureDefaultPackage(sessionKv)
+ let legacyCatalogRaw
+ let defaultPackage
+ if (probeLegacyCatalog && sessionKv) {
+  const [raw, packageMeta, lanesIndex] = await kvGetChunkedMany(sessionKv, [
+   'lanes', packageMetaKey(DEFAULT_PACKAGE_ID), `${packageLanesBase(DEFAULT_PACKAGE_ID)}-index`,
+  ])
+  legacyCatalogRaw = raw
+  defaultPackage = await ensureDefaultPackageFromRead(sessionKv, { meta: packageMeta, lanesIndex })
+ }
+ else {
+  await ensureDefaultPackage(sessionKv)
+ }
 
  if (!meta) {
   isNew = true
@@ -2588,7 +2718,8 @@ async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', op
   }
  }
 
- const rawMetas = await mapConcurrent(openPackageIds, CONCURRENCY_LIMIT, pid => getPackageMeta(sessionKv, pid))
+ const rawMetas = await mapConcurrent(openPackageIds, CONCURRENCY_LIMIT,
+  pid => pid === DEFAULT_PACKAGE_ID && defaultPackage ? defaultPackage : getPackageMeta(sessionKv, pid))
  const openPackages = []
  const validIds = []
  for (let i = 0; i < openPackageIds.length; i++) {
@@ -2654,6 +2785,7 @@ async function loadOrCreateSessionRecord(rootKv, sessionId, defaultName = '', op
   openPackageIds: validIds,
   openPackages,
   activePackageId,
+  legacyCatalogRaw,
  }
 }
 
@@ -2672,18 +2804,17 @@ function getProxyKvRoot(rootKv) {
 
 async function buildSessionState(rootKv, win, browserSessionId, activeSessionId, defaultName = '', opts = {}) {
  const proxyRoot = getProxyKvRoot(rootKv)
+ const preDir = isSessionDirsDisabled(rootKv) ? null : opts?.dataDir
  let proxySessionGrants = null
  if (proxyRoot) {
-  const initialDirsDisabled = isSessionDirsDisabled(rootKv)
-  const preDir = initialDirsDisabled ? null : (opts && opts.dataDir !== undefined ? opts.dataDir : undefined)
   proxyRoot.setActiveSession(activeSessionId, preDir)
   const preRes = await proxyRoot.fetchVaultApi('session', {
    method: 'POST',
    sessionId: activeSessionId,
-   basePath: initialDirsDisabled ? null : (opts && opts.dataDir !== undefined ? opts.dataDir : null),
+   basePath: preDir ?? null,
    body: {
     sessionId: activeSessionId,
-    basePath: initialDirsDisabled ? null : (opts && opts.dataDir !== undefined ? normalizeDataDir(opts.dataDir) : null),
+    basePath: normalizeDataDir(preDir),
    },
   })
   if (preRes && preRes.ok && preRes.data && Array.isArray(preRes.data.openPackageIds)) {
@@ -2692,25 +2823,27 @@ async function buildSessionState(rootKv, win, browserSessionId, activeSessionId,
  }
  const dirsDisabled = isSessionDirsDisabled(rootKv)
  const registryKv = resolveRegistryKv(rootKv)
- const loaded = await loadOrCreateSessionRecord(rootKv, activeSessionId, defaultName, opts)
+ const loaded = await loadOrCreateSessionRecord(rootKv, activeSessionId, defaultName, opts, true)
  const sessionKv = activateSessionKv(rootKv, dirsDisabled ? null : loaded.meta.dataDir)
  if (proxyRoot) {
   const dirArg = dirsDisabled ? null : loaded.meta.dataDir
   proxyRoot.setActiveSession(activeSessionId, dirArg)
-  const dirRes = await proxyRoot.fetchVaultApi('session', {
-   method: 'POST',
-   sessionId: activeSessionId,
-   basePath: dirArg,
-   body: {
+  if (!dirsDisabled && normalizeDataDir(dirArg) !== normalizeDataDir(preDir)) {
+   const dirRes = await proxyRoot.fetchVaultApi('session', {
+    method: 'POST',
     sessionId: activeSessionId,
     basePath: dirArg,
-   },
-  })
-  if (dirRes && dirRes.ok && dirRes.data && Array.isArray(dirRes.data.openPackageIds)) {
-   proxySessionGrants = new Set(dirRes.data.openPackageIds.map(String))
+    body: {
+     sessionId: activeSessionId,
+     basePath: dirArg,
+    },
+   })
+   if (dirRes && dirRes.ok && dirRes.data && Array.isArray(dirRes.data.openPackageIds)) {
+    proxySessionGrants = new Set(dirRes.data.openPackageIds.map(String))
+   }
   }
  }
- await migrateLegacyCatalog(sessionKv)
+ await migrateLegacyCatalogFromRead(sessionKv, loaded.legacyCatalogRaw)
  const effectiveOpenPackageIds = proxySessionGrants
   ? loaded.openPackageIds.filter(pid => proxySessionGrants.has(pid))
   : loaded.openPackageIds

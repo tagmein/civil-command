@@ -5,6 +5,7 @@ function encodeSegment(segment) {
 export const TRIGGER_INTERNAL_PREFIX = 'triggers#'
 export const LANE_TRIGGER_KEY_PREFIX = 'triggers#lanes/'
 const DEFAULT_BATCH_SLICE = 500
+const MAX_CONCURRENT_BATCH_SLICES = 4
 const FALLBACK_READ_CONCURRENCY = 16
 
 export function laneTriggerKey(laneId) {
@@ -1168,45 +1169,50 @@ export function httpKV({
    const originalKeys = new Map(fullKeys.map((key, index) => [key, keys[index]]))
    const uniqueKeys = Array.from(originalKeys.keys())
    const byKey = new Map()
-   let offset = 0
    if (apiOrigin && !tokenStore.batchUnsupported) {
     const url = new URL(`${apiOrigin}/api/data/batch`)
     if (effectiveDir() !== null) {
      url.searchParams.set('modeOptions.disk.basePath', effectiveDir())
     }
     const batchUrl = url.toString()
-    for (; offset < uniqueKeys.length; offset += DEFAULT_BATCH_SLICE) {
-     const slice = uniqueKeys.slice(offset, offset + DEFAULT_BATCH_SLICE)
-     const resp = await performKvFetch(batchUrl, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ keys: slice }),
-     })
-     if (resp.status === 404 || resp.status === 405) {
-      await resp.body?.cancel()
-      tokenStore.batchUnsupported = true
-      break
-     }
-     if (!resp.ok) {
-      throw new Error(`POST ${batchUrl}: HTTP ${resp.status}: ${resp.statusText}: ${await resp.text()}`)
-     }
-     const result = await resp.json()
-     const values = result?.values
-     if (result?.ok !== true || !Array.isArray(values) || values.length !== slice.length ||
-         values.some(value => value !== null && typeof value !== 'string')) {
-      throw new Error(`POST ${batchUrl}: Invalid KV batch response`)
-     }
-     slice.forEach((key, index) => byKey.set(key, values[index]))
-    }
-   }
-   if (offset < uniqueKeys.length) {
-    await Promise.all(Array.from({ length: Math.min(FALLBACK_READ_CONCURRENCY, uniqueKeys.length - offset) }, async () => {
-     while (offset < uniqueKeys.length) {
-      const key = uniqueKeys[offset++]
-      byKey.set(key, await client.get(originalKeys.get(key)))
+    let offset = 0
+    const workers = Math.min(MAX_CONCURRENT_BATCH_SLICES, Math.ceil(uniqueKeys.length / DEFAULT_BATCH_SLICE))
+    await Promise.all(Array.from({ length: workers }, async () => {
+     while (offset < uniqueKeys.length && !tokenStore.batchUnsupported) {
+      const start = offset
+      offset += DEFAULT_BATCH_SLICE
+      const slice = uniqueKeys.slice(start, offset)
+      const resp = await performKvFetch(batchUrl, {
+       method: 'POST',
+       headers: { 'Content-Type': 'application/json' },
+       body: JSON.stringify({ keys: slice }),
+      })
+      if (resp.status === 404 || resp.status === 405) {
+       tokenStore.batchUnsupported = true
+       await resp.body?.cancel()
+       return
+      }
+      if (!resp.ok) {
+       throw new Error(`POST ${batchUrl}: HTTP ${resp.status}: ${resp.statusText}: ${await resp.text()}`)
+      }
+      const result = await resp.json()
+      const values = result?.values
+      if (result?.ok !== true || !Array.isArray(values) || values.length !== slice.length ||
+          values.some(value => value !== null && typeof value !== 'string')) {
+       throw new Error(`POST ${batchUrl}: Invalid KV batch response`)
+      }
+      slice.forEach((key, index) => byKey.set(key, values[index]))
      }
     }))
    }
+   const unresolved = byKey.size === uniqueKeys.length ? [] : uniqueKeys.filter(key => !byKey.has(key))
+   let next = 0
+   await Promise.all(Array.from({ length: Math.min(FALLBACK_READ_CONCURRENCY, unresolved.length) }, async () => {
+    while (next < unresolved.length) {
+     const key = unresolved[next++]
+     byKey.set(key, await client.get(originalKeys.get(key)))
+    }
+   }))
    return fullKeys.map(key => byKey.get(key))
   },
 
