@@ -1,6 +1,51 @@
 -- file lane-rails.fs
 ; to scope ; object
+; to scope.create-standalone (
+ -- Standalone output apps never mount top/side rails, minimap, or rail menus
+ ; to { lane-control } $argv
+ ; to no-op ( null )
+ ; to stub [ object
+  { sync-session-nav $no-op }
+  { sync-session-menu $no-op }
+  { sync-packages-menu $no-op }
+  { sync-preferences-menu $no-op }
+  { sync-minimap $no-op }
+  { sync-chip-menu $no-op }
+  { sync-clock $no-op }
+  { sync-fullscreen $no-op }
+  { render-clock-options $no-op }
+  { close-session-nav $no-op }
+  { close-session-menu $no-op }
+  { close-packages-menu $no-op }
+  { close-preferences-menu $no-op }
+  { hide-preview $no-op }
+  { pin $no-op }
+  { update $no-op }
+  { add $no-op }
+  { remove $no-op }
+  { clear $no-op }
+  { set-timezones $no-op }
+  { set-top-layout $no-op }
+  { set-top-elements $no-op }
+  { pinned-lane null }
+  { preview-lane null }
+  { preview-body null }
+  { preview-el null }
+  { clock-timezones {} }
+  { is-chip-menu-open false }
+  { is-clock-open false }
+ ]
+ $stub
+)
 ; to scope.create (
+ -- Creates rails normally, or a no-shell stub for standalone output apps
+ ; to { lane-control } $argv
+ [ match
+  { $standalone-app-mode : !scope.create-standalone $lane-control }
+  { true : !scope.create-full $lane-control }
+ ]
+)
+; to scope.create-full (
  -- Creates always-open fixed top, left, and right rails and a floating non-interactive hover preview for minimized lanes
  ; to { lane-control } $argv
  ; to fs-enter-svg '<svg class="top-rail-icon-svg top-rail-icon-svg--fullscreen-enter" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1" stroke-linecap="square" stroke-linejoin="miter" aria-hidden="true"><path d="M1.5 3.5V1.5H3.5M6.5 1.5H8.5V3.5M8.5 6.5V8.5H6.5M3.5 8.5H1.5V6.5"></path></svg>'

@@ -2,12 +2,13 @@
 ; to scope ; object
 ; to scope.mount (
  -- Mounts a mini browser window ("Lane Output") below a lane that renders untrusted output inside <iframe sandbox="allow-scripts"> and bridges allowed extraEnv helpers over postMessage RPC
- ; to { lane container notebook lane-control } $argv
+ ; to { lane container notebook lane-control standalone } $argv
  ; to view [ object
   { lane $lane }
   { container $container }
   { notebook $notebook }
   { lane-control $lane-control }
+  { standalone [ ternary $standalone true false ] }
   { packets {} }
   { results {} }
   { state ; object }
@@ -32,6 +33,7 @@
   { popup-persistent false }
   { popup-close-timer null }
   { popout-origin-el null }
+  { popin-btn null }
  ]
 
  ; to view.get-title (
@@ -52,50 +54,14 @@
  !root-el.setAttribute aria-label $initial-title
  ; set true root-el.hidden
 
- ; to bar-el !document.createElement div
- ; set lane-output-bar bar-el.className
-
- ; to dots-el !document.createElement span
- ; set lane-output-dots dots-el.className
- !dots-el.setAttribute aria-hidden 'true'
- ; to dot-1 !document.createElement span
- ; set 'lane-output-dot lane-output-dot--red' dot-1.className
- ; to dot-2 !document.createElement span
- ; set 'lane-output-dot lane-output-dot--yellow' dot-2.className
- ; to dot-3 !document.createElement span
- ; set 'lane-output-dot lane-output-dot--green' dot-3.className
- !dots-el.appendChild $dot-1
- !dots-el.appendChild $dot-2
- !dots-el.appendChild $dot-3
-
- ; to address-el !document.createElement div
- ; assign $address-el { className lane-output-address } { textContent $initial-title }
-
- ; to count-el !document.createElement span
- ; assign $count-el { className lane-output-count } { textContent '' }
-
- ; to reload-btn !document.createElement button
- ; assign $reload-btn { type button } { className lane-output-reload } { textContent '↻' } { title 'Re-run sent scripts' }
- !reload-btn.setAttribute aria-label 'Re-run sent scripts'
-
- ; to popout-btn !document.createElement button
- ; assign $popout-btn { type button } { className lane-output-popout } { title 'Pop out output in a new window' }
- !popout-btn.setAttribute aria-label 'Pop out output in a new window'
- ; set '<svg class="lane-icon-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"></path><path d="M13.5 2.5L7.5 8.5"></path><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"></path></svg>' popout-btn.innerHTML
-
- !bar-el.appendChild $dots-el
- !bar-el.appendChild $address-el
- !bar-el.appendChild $count-el
- !bar-el.appendChild $reload-btn
- !bar-el.appendChild $popout-btn
-
- ; to floating-el !document.createElement div
- ; assign $floating-el { className lane-output-floating } { hidden true }
-
- ; to attach-btn !document.createElement button
- ; assign $attach-btn { type button } { className lane-output-attach-btn } { textContent 'Attach output window' } { title 'Attach output window' }
- !attach-btn.setAttribute aria-label 'Attach output window'
- !floating-el.appendChild $attach-btn
+ ; to bar-el null
+ ; to address-el null
+ ; to count-el null
+ ; to reload-btn null
+ ; to popout-btn null
+ ; to floating-el null
+ ; to attach-btn null
+ ; to popin-btn null
 
  ; to viewport-el !document.createElement div
  ; set 'lane-output-viewport lane-output-viewport--framed' viewport-el.className
@@ -110,18 +76,81 @@
  ; set lane-output-errors errors-el.className
  ; set true errors-el.hidden
 
- !root-el.appendChild $bar-el
- !root-el.appendChild $floating-el
- !root-el.appendChild $viewport-el
- !root-el.appendChild $loading-el
- !root-el.appendChild $empty-el
- !root-el.appendChild $errors-el
+ [ match
+  { $view.standalone (
+   -- A standalone app has no mini-browser bar, address, reload, popout, or floating attach chrome
+   ; set 'lane-output lane-output--standalone' root-el.className
+   ; to popin-btn !document.createElement button
+   ; assign $popin-btn { type button } { className lane-app-popin } { title 'Pop in to workspace' }
+   !popin-btn.setAttribute aria-label 'Pop in to workspace'
+   ; set '<svg class="lane-icon-svg" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10.5 9.5h-4v-4"></path><path d="M13.5 2.5L6.5 9.5"></path><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"></path></svg>' popin-btn.innerHTML
+   !root-el.appendChild $viewport-el
+   !root-el.appendChild $loading-el
+   !root-el.appendChild $empty-el
+   !root-el.appendChild $errors-el
+   !root-el.appendChild $popin-btn
+  ) }
+  { true (
+   ; to bar-el !document.createElement div
+   ; set lane-output-bar bar-el.className
+
+   ; to dots-el !document.createElement span
+   ; set lane-output-dots dots-el.className
+   !dots-el.setAttribute aria-hidden 'true'
+   ; to dot-1 !document.createElement span
+   ; set 'lane-output-dot lane-output-dot--red' dot-1.className
+   ; to dot-2 !document.createElement span
+   ; set 'lane-output-dot lane-output-dot--yellow' dot-2.className
+   ; to dot-3 !document.createElement span
+   ; set 'lane-output-dot lane-output-dot--green' dot-3.className
+   !dots-el.appendChild $dot-1
+   !dots-el.appendChild $dot-2
+   !dots-el.appendChild $dot-3
+
+   ; to address-el !document.createElement div
+   ; assign $address-el { className lane-output-address } { textContent $initial-title }
+
+   ; to count-el !document.createElement span
+   ; assign $count-el { className lane-output-count } { textContent '' }
+
+   ; to reload-btn !document.createElement button
+   ; assign $reload-btn { type button } { className lane-output-reload } { textContent '↻' } { title 'Re-run sent scripts' }
+   !reload-btn.setAttribute aria-label 'Re-run sent scripts'
+
+   ; to popout-btn !document.createElement button
+   ; assign $popout-btn { type button } { className lane-output-popout } { title 'Pop out output in a new window' }
+   !popout-btn.setAttribute aria-label 'Pop out output in a new window'
+   ; set '<svg class="lane-icon-svg" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.5 2.5h4v4"></path><path d="M13.5 2.5L7.5 8.5"></path><path d="M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"></path></svg>' popout-btn.innerHTML
+
+   !bar-el.appendChild $dots-el
+   !bar-el.appendChild $address-el
+   !bar-el.appendChild $count-el
+   !bar-el.appendChild $reload-btn
+   !bar-el.appendChild $popout-btn
+
+   ; to floating-el !document.createElement div
+   ; assign $floating-el { className lane-output-floating } { hidden true }
+
+   ; to attach-btn !document.createElement button
+   ; assign $attach-btn { type button } { className lane-output-attach-btn } { textContent 'Attach output window' } { title 'Attach output window' }
+   !attach-btn.setAttribute aria-label 'Attach output window'
+   !floating-el.appendChild $attach-btn
+
+   !root-el.appendChild $bar-el
+   !root-el.appendChild $floating-el
+   !root-el.appendChild $viewport-el
+   !root-el.appendChild $loading-el
+   !root-el.appendChild $empty-el
+   !root-el.appendChild $errors-el
+  ) }
+ ]
+
  [ match
   { $lane-control.insert-lane-body-node : !lane-control.insert-lane-body-node $lane $container $root-el }
   { true : !container.appendChild $root-el }
  ]
 
- ; assign $view { element $root-el } { bar-el $bar-el } { address-el $address-el } { count-el $count-el } { reload-btn $reload-btn } { popout-btn $popout-btn } { popout-origin-el $popout-btn } { floating-el $floating-el } { attach-btn $attach-btn } { viewport-el $viewport-el } { loading-el $loading-el } { empty-el $empty-el } { errors-el $errors-el }
+ ; assign $view { element $root-el } { bar-el $bar-el } { address-el $address-el } { count-el $count-el } { reload-btn $reload-btn } { popout-btn $popout-btn } { popout-origin-el $popout-btn } { popin-btn $popin-btn } { floating-el $floating-el } { attach-btn $attach-btn } { viewport-el $viewport-el } { loading-el $loading-el } { empty-el $empty-el } { errors-el $errors-el }
 
  ; to clear-dom-container (
   -- Clears child DOM nodes from a container element
@@ -519,7 +548,9 @@
  ; to view.sync-title (
   -- Updates the mock browser title bar, sandboxed iframe title, and floating window title to match the lane title
   ; to next-title !view.get-title
-  ; set $next-title address-el.textContent
+  [ match
+   { $address-el : ; set $next-title address-el.textContent }
+  ]
   !root-el.setAttribute aria-label $next-title
   [ match
    { $view.inline-host.setTitle : !view.inline-host.setTitle $next-title }
@@ -538,41 +569,56 @@
 
  ; to view.sync-visibility (
   -- Updates output browser visibility based on packet count, detached/persistent app state, legacy floating popup state, loading state, and View-tab mode
-  ; to is-floating !view.has-live-popup
-  ; to detached [ match { $view.popup-persistent : true } { true : false } ]
-  ; to has-packets [ propertyIsGreaterThan 0 view.packets.length ]
-  ; to show-loading [ and { [ propertyIs true view.is-loading ] } { [ propertyIs false has-packets ] } ]
-  ; to show [ match
-   { $detached : true }
-   { $is-floating : true }
-   { [ propertyIs true view.suppressed ] : false }
-   { $has-packets : true }
-   { $view.always-visible : true }
-   { true : false }
-  ]
-  ; set [ ternary $show false true ] root-el.hidden
-  ; set [ ternary $is-floating false true ] floating-el.hidden
-  ; set [ ternary $detached true [ ternary $is-floating true false ] ] popout-btn.hidden
-  ; set [ ternary $detached true [ ternary $is-floating true [ ternary $has-packets false true ] ] ] viewport-el.hidden
-  ; set [ ternary $detached true [ ternary $is-floating true [ ternary $show-loading false true ] ] ] loading-el.hidden
-  ; to empty-hide [ match { $has-packets : true } { $show-loading : true } { true : false } ]
-  ; set [ ternary $detached true [ ternary $is-floating true $empty-hide ] ] empty-el.hidden
   [ match
-   { $is-floating (
-    [ match
-     { $view.popup-viewport-el : ; set [ ternary $has-packets false true ] view.popup-viewport-el.hidden }
+   { $view.standalone (
+    ; to has-packets [ propertyIsGreaterThan 0 view.packets.length ]
+    ; to show-loading [ and { [ propertyIs true view.is-loading ] } { [ propertyIs false has-packets ] } ]
+    ; set false root-el.hidden
+    ; set [ ternary $has-packets false true ] viewport-el.hidden
+    ; set [ ternary $show-loading false true ] loading-el.hidden
+    ; to empty-hide [ match { $has-packets : true } { $show-loading : true } { true : false } ]
+    ; set $empty-hide empty-el.hidden
+    ; set 'lane-output lane-output--standalone' root-el.className
+    null
+   ) }
+   { true (
+    ; to is-floating !view.has-live-popup
+    ; to detached [ match { $view.popup-persistent : true } { true : false } ]
+    ; to has-packets [ propertyIsGreaterThan 0 view.packets.length ]
+    ; to show-loading [ and { [ propertyIs true view.is-loading ] } { [ propertyIs false has-packets ] } ]
+    ; to show [ match
+     { $detached : true }
+     { $is-floating : true }
+     { [ propertyIs true view.suppressed ] : false }
+     { $has-packets : true }
+     { $view.always-visible : true }
+     { true : false }
     ]
+    ; set [ ternary $show false true ] root-el.hidden
+    ; set [ ternary $is-floating false true ] floating-el.hidden
+    ; set [ ternary $detached true [ ternary $is-floating true false ] ] popout-btn.hidden
+    ; set [ ternary $detached true [ ternary $is-floating true [ ternary $has-packets false true ] ] ] viewport-el.hidden
+    ; set [ ternary $detached true [ ternary $is-floating true [ ternary $show-loading false true ] ] ] loading-el.hidden
+    ; to empty-hide [ match { $has-packets : true } { $show-loading : true } { true : false } ]
+    ; set [ ternary $detached true [ ternary $is-floating true $empty-hide ] ] empty-el.hidden
     [ match
-     { $view.popup-loading-el : ; set [ ternary $show-loading false true ] view.popup-loading-el.hidden }
+     { $is-floating (
+      [ match
+       { $view.popup-viewport-el : ; set [ ternary $has-packets false true ] view.popup-viewport-el.hidden }
+      ]
+      [ match
+       { $view.popup-loading-el : ; set [ ternary $show-loading false true ] view.popup-loading-el.hidden }
+      ]
+      [ match
+       { $view.popup-empty-el : ; set $empty-hide view.popup-empty-el.hidden }
+      ]
+     ) }
     ]
-    [ match
-     { $view.popup-empty-el : ; set $empty-hide view.popup-empty-el.hidden }
-    ]
+    ; to base-class [ ternary $view.always-visible 'lane-output lane-output--view' lane-output ]
+    ; to class-suffix [ ternary $detached ' lane-output--detached' '' ]
+    ; set [ ; add $base-class $class-suffix ] root-el.className
    ) }
   ]
-  ; to base-class [ ternary $view.always-visible 'lane-output lane-output--view' lane-output ]
-  ; to class-suffix [ ternary $detached ' lane-output--detached' '' ]
-  ; set [ ; add $base-class $class-suffix ] root-el.className
  )
 
  ; to view.set-loading (
@@ -642,22 +688,34 @@
   ; to is-floating !view.has-live-popup
   [ match
    { [ propertyIs 0 packets.length ] (
-    ; set false reload-btn.disabled
-    ; set lane-output-reload reload-btn.className
+    [ match
+     { $reload-btn (
+      ; set false reload-btn.disabled
+      ; set lane-output-reload reload-btn.className
+     ) }
+    ]
     !view.clear-viewport
     ; set {} view.results
     ; to view.state ; object
-    ; set '' count-el.textContent
+    [ match { $count-el : ; set '' count-el.textContent } ]
     !view.sync-visibility
     null
    ) }
    { true (
     !view.sync-visibility
-    ; set true reload-btn.disabled
-    ; set 'lane-output-reload lane-output-reload--loading' reload-btn.className
-    ; to count-unit [ ternary [ propertyIs 1 packets.length ] ' script' ' scripts' ]
-    ; to count-label ; add $packets.length $count-unit
-    ; set $count-label count-el.textContent
+    [ match
+     { $reload-btn (
+      ; set true reload-btn.disabled
+      ; set 'lane-output-reload lane-output-reload--loading' reload-btn.className
+     ) }
+    ]
+    [ match
+     { $count-el (
+      ; to count-unit [ ternary [ propertyIs 1 packets.length ] ' script' ' scripts' ]
+      ; to count-label ; add $packets.length $count-unit
+      ; set $count-label count-el.textContent
+     ) }
+    ]
     ; to active-doc [ ternary $is-floating $view.popup-doc $document ]
     ; to active-errors [ ternary $is-floating $view.popup-errors-el $errors-el ]
     ; to active-error-list [ ternary $is-floating $view.popup-error-els $view.error-els ]
@@ -680,8 +738,12 @@
     ) : null
     [ match
      { [ propertyIs $next-render-id view.render-id ] (
-      ; set false reload-btn.disabled
-      ; set lane-output-reload reload-btn.className
+      [ match
+       { $reload-btn (
+        ; set false reload-btn.disabled
+        ; set lane-output-reload reload-btn.className
+       ) }
+      ]
      ) }
     ]
     ; set [ match { $view.inline-host : $view.inline-host.iframe } { true : null } ] view.iframe-el
@@ -751,6 +813,22 @@
    { [ and $is-open $old-win.close ] : !old-win.close }
   ]
   !view.on-popup-closed
+ )
+
+ ; to view.popin-standalone (
+  -- Focuses the workspace opener and closes this standalone app window from the minimal top-right control
+  ; to opener [ match { $window.opener : $window.opener } { true : null } ]
+  [ match
+   { $opener (
+    [ match { $opener.focus : !opener.focus } ]
+    [ match { $window.close : !window.close } ]
+    null
+   ) }
+   { true (
+    [ match { $window.location.assign : !window.location.assign '/' } ]
+    [ match { $window.location : ; set '/' window.location.href } ]
+   ) }
+  ]
  )
 
  ; to view.popout (
@@ -932,9 +1010,18 @@
   ]
  )
 
- !reload-btn.addEventListener click $view.reload
- !popout-btn.addEventListener click $view.popout
- !attach-btn.addEventListener click $view.popin
+ [ match
+  { $reload-btn : !reload-btn.addEventListener click $view.reload }
+ ]
+ [ match
+  { $popout-btn : !popout-btn.addEventListener click $view.popout }
+ ]
+ [ match
+  { $attach-btn : !attach-btn.addEventListener click $view.popin }
+ ]
+ [ match
+  { $popin-btn : !popin-btn.addEventListener click $view.popin-standalone }
+ ]
  $view
 )
 $scope

@@ -105,6 +105,23 @@
  ]
 )
 !prime-scroll-width
+; to app-route-url [ match
+ { $location.search : ; add $location.pathname $location.search }
+ { true : $location.pathname }
+]
+; to app-route [ match
+ { $parseLaneAppRoute : !parseLaneAppRoute $app-route-url }
+ { true : null }
+]
+[ match
+ { $app-route (
+  -- A standalone lane app boots only the sandboxed send() output runtime; no workspace, session, lane, or fake-browser UI is mounted
+  ; set true standalone-app-mode
+  ; to lane-app ; load /src/lane-app.fs
+  ; to lane-app-view !lane-app.mount $app-route
+  null
+ ) }
+ { true (
 ; to message !document.createElement div
 ; set 'Civil Command\n\nHome\n ' message.textContent
 !document.body.appendChild $message
@@ -229,3 +246,6 @@
 !tableHeadRowAddButton.addEventListener click $lane-control.add
 !tableHeadRowOpenButton.addEventListener click $lane-modal.open
 !lane-control.init
+  null
+ ) }
+]

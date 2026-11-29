@@ -627,6 +627,11 @@ async function createAppIntegrationHarness() {
    clearInterval: () => {},
    requestAnimationFrame: () => 0,
    cancelAnimationFrame: () => {},
+   opener: null,
+   closed: false,
+   close() {
+    this.closed = true
+   },
    addEventListener(type, fn) {
     if (!windowListeners.has(type)) {
      windowListeners.set(type, new Set())
@@ -678,6 +683,10 @@ async function createAppIntegrationHarness() {
      if (lane && lane.notebook && typeof lane.notebook.dispose === 'function') {
       lane.notebook.dispose()
      }
+    }
+    const appView = main && main.state ? main.state['lane-app-view'] : null
+    if (appView && typeof appView.dispose === 'function') {
+     appView.dispose()
     }
    }
    catch {}
@@ -798,6 +807,9 @@ test('Pre-commit 1/6: App shell, sw.js precache manifest, index.html module bind
   const appRouteResp = await fetch(`${harness.appOrigin}/.app/lane-1?session=session-1`)
   assert.equal(appRouteResp.status, 200)
   assert.match(await appRouteResp.text(), /cc-app-mode/)
+  assert.match(indexHtml, /\.lane-output--standalone/)
+  assert.match(indexHtml, /\.lane-app-popin/)
+  assert.doesNotMatch(indexHtml, /cc-app-return/)
 
   // Every ESM import inside index.html resolves cleanly on its target module
   const scriptMatch = /<script type="module">([\s\S]*?)<\/script>/.exec(indexHtml)
@@ -972,34 +984,60 @@ test('Pre-commit 3/6: Custom dataDir session persistence, cold reload on /<lane>
   assert.equal(coldLedger.notebook['output-view'].element.hidden, false)
   assert.match(coldLedger.notebook['output-view']['inline-host'].debugOutputEl.children[0].textContent, /1576\.87/)
 
-  // The same lane opens standalone at its persistent dot-namespaced app URL
+  // The same lane boots output-only at its persistent dot-namespaced app URL
   const appTab = await harness.bootBrowserTab({ pathname: `/.app/${ledger.id}?session=${westId}`, localStorage: sharedLocalStorage })
   assert.deepEqual(harness.unexpectedHttpErrors(), [])
   assert.deepEqual(appTab.consoleErrors, [])
   assert.deepEqual(appTab.consoleWarnings, [])
-  assert.equal(appTab.lc['app-mode'], true)
-  assert.equal(appTab.lc['app-lane-id'], ledger.id)
-  assert.equal(appTab.lc['app-session-id'], westId)
-  assert.equal(appTab.lc['session-id'], westId)
+  const appView = appTab.main.state['lane-app-view']
+  assert.equal(appTab.main.state['standalone-app-mode'], true)
+  assert.ok(appView, 'Standalone app boot must expose its output-only runtime')
+  assert.equal(appView['lane-id'], ledger.id)
+  assert.equal(appView['session-id'], westId)
+  assert.equal(appView['lane-control']['session-id'], westId)
+  assert.equal(appView.scope['app-mode'], true)
   assert.match(appTab.mockDocument.documentElement.className, /cc-app-mode/)
-  assert.equal(appTab.lanes.length, 1)
-  const appLane = appTab.lanes[0]
-  await appLane.notebook['when-idle']()
-  assert.equal(appLane.id, ledger.id)
-  assert.equal(appLane.notebook['active-tab'], 'view')
-  assert.match(appLane.notebook['output-view']['inline-host'].debugOutputEl.children[0].textContent, /1576\.87/)
+
+  // No workspace, session, lane, notebook, or browser-chrome UI is mounted on an app URL
+  assert.equal(appTab.lanes, undefined)
+  assert.equal(appTab.main.state['message'], undefined)
+  assert.equal(appTab.main.state['boot-loading-el'], undefined)
+  assert.equal(appTab.main.state['lanes-table'], undefined)
+  assert.equal(appTab.mockDocument.body.children.length, 1, JSON.stringify(appTab.mockDocument.body.children.map(el => ({ tag: el.tag, className: el.className, text: el.textContent }))))
+  assert.equal(appTab.mockDocument.body.children[0].className, 'cc-app-output')
+  assert.equal(appView.view.element.className, 'lane-output lane-output--standalone')
+  assert.equal(appView.view['bar-el'], null)
+  assert.equal(appView.view['address-el'], null)
+  assert.equal(appView.view['count-el'], null)
+  assert.equal(appView.view['reload-btn'], null)
+  assert.equal(appView.view['popout-btn'], null)
+  assert.equal(appView.view['floating-el'], null)
+  assert.equal(appView.view['attach-btn'], null)
+  assert.ok(appView.view['popin-btn'])
+
+  // Background Source evaluation still produces packets that fill the standalone viewport
+  await appView['when-idle']()
+  assert.equal(appView['has-run'](), true)
+  assert.equal(appView['is-running'](), false)
+  assert.equal(appView.view.element.hidden, false)
+  assert.equal(appView.view['viewport-el'].hidden, false)
+  assert.match(appView.view['inline-host'].debugOutputEl.children[0].textContent, /1576\.87/)
   assert.deepEqual(
-   Object.keys(appLane.notebook['output-view']['extra-env']).sort(),
+   Object.keys(appView.view['extra-env']).sort(),
    [...OUTPUT_RPC_METHODS].sort(),
   )
+
+  // Persistent URL stays on the app route and never carries a capability token
   assert.equal(appTab.mockLocation.pathname, `/.app/${ledger.id}`)
   assert.equal(appTab.mockLocation.search, `?session=${westId}`)
-  const appHref = appTab.mockLocation.href
-  await appTab.lc['update-url']()
-  assert.equal(appTab.mockLocation.href, appHref)
-  assert.equal(appTab.mockLocation.pathname, `/.app/${ledger.id}`)
-  assert.equal(appTab.mockLocation.search, `?session=${westId}`)
-  assert.ok(appTab.mockDocument.body.children.some(el => el.className === 'cc-app-return'))
+  assert.doesNotMatch(appTab.mockLocation.href, /token|capability/i)
+
+  // The minimal top-right pop-in focuses the original window and closes this one
+  let openerFocused = false
+  appTab.mockWindow.opener = { focus() { openerFocused = true } }
+  await appView.view['popin-btn'].listeners.click()
+  assert.equal(openerFocused, true)
+  assert.equal(appTab.mockWindow.closed, true)
 
   // Verify global deploy#* registry reads occurred and all succeeded (zero 403s)
   const deployReads = harness.httpLog.filter(e => e.url.includes('deploy%23'))

@@ -187,6 +187,7 @@
 !fullscreen-frame.appendChild $fullscreen-body
 !fullscreen-el.appendChild $fullscreen-frame
 [ match
+ { $standalone-app-mode : null }
  { $document.body : !document.body.appendChild $fullscreen-el }
 ]
 ; set $fullscreen-el scope.fullscreen-el

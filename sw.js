@@ -1,5 +1,5 @@
 const CACHE_PREFIX = 'civil-command-'
-const CACHE_NAME = `${CACHE_PREFIX}v14`
+const CACHE_NAME = `${CACHE_PREFIX}v15`
 
 const APP_SHELL = [
  '/',
@@ -23,6 +23,7 @@ const APP_SHELL = [
  '/terminal-ui.mjs',
  '/src/main.fs',
  '/src/confirm-modal.fs',
+ '/src/lane-app.fs',
  '/src/lane-config-modal.fs',
  '/src/lane-control.fs',
  '/src/lane-data.fs',

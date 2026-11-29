@@ -10205,64 +10205,50 @@
     }
    }
 
-   /* Persistent single-lane app URLs (/.app/<laneId>) hide workspace chrome. */
+   /* Persistent single-lane app URLs (/.app/<laneId>) run only sandboxed send() output. */
    html.cc-app-mode,
    html.cc-app-mode body {
+    background: #0e0e0e;
     height: 100%;
     margin: 0;
     overflow: hidden;
     padding: 0;
    }
-   html.cc-app-mode .top-rail,
-   html.cc-app-mode .side-rail,
-   html.cc-app-mode .side-rail-preview,
-   html.cc-app-mode .side-rail-restore,
-   html.cc-app-mode .lanes-table thead,
-   html.cc-app-mode .lane-controls,
-   html.cc-app-mode .lane-header,
-   html.cc-app-mode .lane-notebook,
-   html.cc-app-mode .lane-body-resizer,
-   html.cc-app-mode .workspace-summary {
-    display: none !important;
+   html.cc-app-mode .cc-app-output,
+   html.cc-app-mode .lane-output--standalone {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    height: 100vh;
+    margin: 0;
+    width: 100vw;
    }
-   html.cc-app-mode .lanes-table,
-   html.cc-app-mode .lanes-table tbody,
-   html.cc-app-mode .lanes-table tr,
-   html.cc-app-mode .lanes-table td.lane-body {
-    height: 100%;
-    vertical-align: top;
-    width: 100%;
-   }
-   html.cc-app-mode .lane-output {
-    border: 0;
-    border-radius: 0;
+   html.cc-app-mode .lane-output--standalone .lane-output-viewport {
     flex: 1 1 auto;
     height: 100%;
-    margin: 0;
-   }
-   html.cc-app-mode .lane-output-viewport {
     min-height: 0;
    }
-   html.cc-app-mode .lane-output-popout {
-    display: none !important;
-   }
-   .cc-app-return {
-    background: #141414e8;
+   .lane-app-popin {
+    align-items: center;
+    background: #141414d8;
     border: 1px solid #ffffff2e;
     border-radius: 5px;
     color: #ffffffc8;
     cursor: pointer;
-    font-family: "IBM Plex Mono", monospace;
-    font-size: 11px;
-    padding: 0.35em 0.7em;
+    display: inline-flex;
+    height: 26px;
+    justify-content: center;
+    padding: 0;
     position: fixed;
-    right: 10px;
-    top: 10px;
-    z-index: 2147483646;
+    right: 8px;
+    top: 8px;
+    width: 26px;
+    z-index: 2147483647;
    }
-   .cc-app-return:hover,
-   .cc-app-return:focus {
+   .lane-app-popin:hover,
+   .lane-app-popin:focus {
     background: #262626;
+    border-color: #ffffff66;
     color: #ffffff;
    }
    /* A popped-out app keeps a blurred, non-interactive copy at its origin. */
