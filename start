@@ -333,6 +333,21 @@ function handleIncomingRequest(req, res, security) {
  }
 
  const reqPath = (req.url === '/' ? '/index.html' : req.url.split('?')[0])
+ const reqSegments = reqPath.split('/').filter(Boolean)
+ // Own the whole dot-segment namespace: these routes are app URLs (/.app/<laneId>,
+ // and any future .foo / ..foo / ...foo variants), never filesystem paths. They are
+ // served the app shell before the traversal guard below can reject them.
+ const isWellKnown = reqSegments[0] === '.well-known'
+ const isReservedAppRoute = !isWellKnown && reqSegments.some(seg => seg.startsWith('.'))
+ if (isReservedAppRoute) {
+  return fs.stat(indexPath, (indexErr, indexStat) => {
+   if (!indexErr && indexStat.isFile()) {
+    return serveFile(indexPath, req, res, indexStat, acceptsGzip)
+   }
+   res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' })
+   res.end('Not found')
+  })
+ }
  const filePath = path.resolve(rootDir, '.' + reqPath)
 
  if (

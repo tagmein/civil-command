@@ -9,6 +9,7 @@ import {
  LANE_SOURCE_DRAFTS_STORAGE_PREFIX,
  LANE_TABS,
  MIN_LANE_WIDTH,
+ OUTPUT_RPC_METHODS,
  PRIMITIVE_TYPES,
  agentCreateLane,
  agentGetLane,
@@ -34,6 +35,7 @@ import {
  formatExportLine,
  formatHashOptions,
  formatImportLine,
+ formatLaneAppRoute,
  formatLanePath,
  formatLaneRouteSegment,
  formatLaneRoutes,
@@ -61,9 +63,11 @@ import {
  parseExportLine,
  parseHashOptions,
  parseImportLine,
+ parseLaneAppRoute,
  parseLanePath,
  parseLaneRouteSegment,
  parseLaneRoutes,
+ parseReservedRouteSegment,
  resolveImportValue,
  resolveLaneRenderedWidth,
  resolveScopeColumns,
@@ -1648,6 +1652,7 @@ test('Lane Output mini-browser below each lane collects sent scripts, enforces n
   assert.equal(lane1.body.children[1], out1.element)
   assert.equal(out1.element.hidden, true)
   assert.equal(out1['viewport-el'].children.length, 0)
+  assert.deepEqual(Object.keys(out1['extra-env']).sort(), [...OUTPUT_RPC_METHODS].sort())
 
   // Direct `document` access fails in the server lane
   nb1.rows[0]['input-el'].value = '!document.createElement h1'
@@ -1700,19 +1705,23 @@ test('Lane Output mini-browser below each lane collects sent scripts, enforces n
   assert.equal(out1['inline-host'].debugOutputEl.children.length, 2)
   assert.equal(out1['inline-host'].debugOutputEl.children[1].textContent, 'Launch')
 
-  // Pop out the lane output into a floating window
+  // Pop out the lane output into a persistent standalone app URL in a real browser window
   let openedPopup = null
-  mockWindow.open = () => {
-   const popupDoc = {
-    title: '',
-    head: createMockElement('head'),
-    body: createMockElement('body'),
-    createElement: createMockElement,
-   }
+  let popupWatcher = null
+  mockWindow.setInterval = fn => {
+   popupWatcher = fn
+   return 'popup-watcher'
+  }
+  mockWindow.clearInterval = () => {
+   popupWatcher = null
+  }
+  mockWindow.open = (url, name, features) => {
    openedPopup = {
     closed: false,
-    document: popupDoc,
+    features,
     listeners: {},
+    name,
+    url,
     addEventListener(type, fn) {
      this.listeners[type] = fn
     },
@@ -1721,49 +1730,66 @@ test('Lane Output mini-browser below each lane collects sent scripts, enforces n
       delete this.listeners[type]
      }
     },
-    focus() {},
+    focus() {
+     this.focused = true
+    },
     close() {
      this.closed = true
     },
    }
-   popupDoc.defaultView = openedPopup
    return openedPopup
   }
+  mockDocument.activeElement = out1['popout-btn']
+  out1['popout-btn'].focused = false
   await out1['popout-btn'].listeners.click()
   assert.ok(openedPopup)
-  assert.equal(out1['is-floating'], true)
-  assert.equal(openedPopup.document.title, 'Lane 1')
-  assert.equal(out1['floating-el'].hidden, false)
+  assert.equal(openedPopup.url, formatLaneAppRoute(lane1.id, out1['lane-control']['session-id']))
+  assert.equal(openedPopup.name, `cc-lane-app-${lane1.id}`)
+  assert.match(openedPopup.features, /popup=yes/)
+  assert.equal(openedPopup.focused, true)
+  assert.equal(out1['popup-persistent'], true)
+  assert.equal(out1['is-floating'], false)
+  assert.equal(out1['floating-el'].hidden, true)
   assert.equal(out1['viewport-el'].hidden, true)
   assert.equal(out1['popout-btn'].hidden, true)
-  assert.equal(out1['popup-popin-btn'].className, 'lane-output-floating-popin')
-  assert.equal(out1['popup-iframe-el'].tag, 'iframe')
-  assert.equal(out1['popup-iframe-el'].attributes.sandbox, 'allow-scripts')
-  assert.equal(out1['popup-host'].debugOutputEl.children.length, 2)
-  assert.equal(out1['popup-host'].debugOutputEl.children[1].textContent, 'Launch')
+  assert.match(out1['element'].className, /lane-output--detached/)
+  assert.equal(out1['popup-host'], null)
+  assert.equal(out1['popup-iframe-el'], null)
+  assert.ok(popupWatcher)
+  assert.equal(out1['popout-origin-el'] === out1['popout-btn'], true)
 
-  // Live refresh while floating updates the floating window
+  // Live Source refresh still updates the detached lane's packets while the app window owns rendering
   nb1.rows[1]['input-el'].value = "; to serverLabel 'Launch Floating'"
   await nb1.rows[1]['input-el'].listeners.input()
-  assert.equal(out1['popup-host'].debugOutputEl.children[1].textContent, 'Launch Floating')
+  assert.equal(out1['inline-host'].debugOutputEl.children[1].textContent, 'Launch Floating')
 
-  // Clicking Attach output window recalls the floating window home into the lane
+  // Clicking Attach output window closes the real window, recalls the inline output, and restores opener focus
   await out1['attach-btn'].listeners.click()
   assert.equal(openedPopup.closed, true)
+  assert.equal(popupWatcher, null)
+  assert.equal(out1['popup-persistent'], false)
   assert.equal(out1['is-floating'], false)
   assert.equal(out1['floating-el'].hidden, true)
   assert.equal(out1['viewport-el'].hidden, false)
   assert.equal(out1['popout-btn'].hidden, false)
+  assert.equal(out1['popout-btn'].focused, true)
+  assert.doesNotMatch(out1['element'].className, /lane-output--detached/)
   assert.equal(out1['inline-host'].debugOutputEl.children.length, 2)
   assert.equal(out1['inline-host'].debugOutputEl.children[1].textContent, 'Launch Floating')
 
-  // Pop out again and use the top-right pop-in button inside the floating window
+  // Closing the standalone window externally is detected by the watcher and also restores opener focus
+  out1['popout-btn'].focused = false
   await out1['popout-btn'].listeners.click()
-  assert.equal(out1['is-floating'], true)
-  await out1['popup-popin-btn'].listeners.click()
+  assert.equal(out1['popup-persistent'], true)
+  assert.ok(popupWatcher)
+  assert.equal(out1['popout-origin-el'] === out1['popout-btn'], true)
+  openedPopup.closed = true
+  await popupWatcher()
+  assert.equal(out1['popup-persistent'], false)
   assert.equal(out1['is-floating'], false)
   assert.equal(out1['floating-el'].hidden, true)
   assert.equal(out1['viewport-el'].hidden, false)
+  assert.equal(out1['popout-btn'].focused, true)
 
   // Reset serverLabel back to 'Launch' for downstream assertions
   nb1.rows[1]['input-el'].value = "; to serverLabel 'Launch'"
@@ -2155,6 +2181,38 @@ test('Lane tab route helpers parse and format ;tab segments including encoded %3
   `/${id};data/other-lane;view/third-lane`
  )
  assert.equal(formatLaneRoutes([]), '/')
+})
+
+test('Dot-prefixed lane app routes are reserved, parsed, and formatted without capability tokens', () => {
+ const id = 'e9f68d51-60f9-4f2a-af09-31a2cdbf0b36'
+ const session = 'session-42'
+
+ assert.deepEqual(parseReservedRouteSegment('.app'), { depth: 1, name: 'app', segment: '.app' })
+ assert.deepEqual(parseReservedRouteSegment('..foo'), { depth: 2, name: 'foo', segment: '..foo' })
+ assert.deepEqual(parseReservedRouteSegment('...foo'), { depth: 3, name: 'foo', segment: '...foo' })
+ assert.equal(parseReservedRouteSegment('lane'), null)
+ assert.equal(parseLaneRouteSegment('.app'), null)
+ assert.deepEqual(parseLaneRoutes(`/${id};view/.app`), [])
+
+ assert.equal(formatLaneAppRoute(id, session), `/.app/${id}?session=${session}`)
+ assert.equal(formatLaneAppRoute(id), `/.app/${id}`)
+ assert.equal(formatLaneAppRoute(''), '/.app')
+ assert.equal(formatLaneAppRoute('lane;1', 'a b'), '/.app/lane%3B1?session=a%20b')
+ assert.deepEqual(parseLaneAppRoute(`/.app/${id}?session=${encodeURIComponent(session)}`), {
+  laneId: id,
+  tab: 'view',
+  sessionId: session,
+ })
+ assert.deepEqual(parseLaneAppRoute(`/.app/${id};data#ignored`), {
+  laneId: id,
+  tab: 'view',
+  sessionId: '',
+ })
+ assert.equal(parseLaneAppRoute('/.well-known/appspecific/com.chrome.devtools.json'), null)
+ assert.equal(parseLaneAppRoute(`/${id}`), null)
+ assert.deepEqual(parseLaneRoutes(`/.app/${id}?session=${session}/${id};view`), [])
+ assert.deepEqual(parseLaneRoutes(`/${id}/.hidden`), [])
+ assert.deepEqual(parseLaneRoutes(`/${id}`), [{ id, tab: 'source' }])
 })
 
 test('Lane tab routing syncs URL on tab click, supports direct URL and popstate, and View hides Source to show only output browser', async () => {

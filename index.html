@@ -9970,6 +9970,74 @@
      opacity: 0.75;
     }
    }
+
+   /* Persistent single-lane app URLs (/.app/<laneId>) hide workspace chrome. */
+   html.cc-app-mode,
+   html.cc-app-mode body {
+    height: 100%;
+    margin: 0;
+    overflow: hidden;
+    padding: 0;
+   }
+   html.cc-app-mode .top-rail,
+   html.cc-app-mode .side-rail,
+   html.cc-app-mode .side-rail-preview,
+   html.cc-app-mode .side-rail-restore,
+   html.cc-app-mode .lanes-table thead,
+   html.cc-app-mode .lane-controls,
+   html.cc-app-mode .lane-header,
+   html.cc-app-mode .lane-notebook,
+   html.cc-app-mode .lane-body-resizer,
+   html.cc-app-mode .workspace-summary {
+    display: none !important;
+   }
+   html.cc-app-mode .lanes-table,
+   html.cc-app-mode .lanes-table tbody,
+   html.cc-app-mode .lanes-table tr,
+   html.cc-app-mode .lanes-table td.lane-body {
+    height: 100%;
+    vertical-align: top;
+    width: 100%;
+   }
+   html.cc-app-mode .lane-output {
+    border: 0;
+    border-radius: 0;
+    flex: 1 1 auto;
+    height: 100%;
+    margin: 0;
+   }
+   html.cc-app-mode .lane-output-viewport {
+    min-height: 0;
+   }
+   html.cc-app-mode .lane-output-popout {
+    display: none !important;
+   }
+   .cc-app-return {
+    background: #141414e8;
+    border: 1px solid #ffffff2e;
+    border-radius: 5px;
+    color: #ffffffc8;
+    cursor: pointer;
+    font-family: "IBM Plex Mono", monospace;
+    font-size: 11px;
+    padding: 0.35em 0.7em;
+    position: fixed;
+    right: 10px;
+    top: 10px;
+    z-index: 2147483646;
+   }
+   .cc-app-return:hover,
+   .cc-app-return:focus {
+    background: #262626;
+    color: #ffffff;
+   }
+   /* A popped-out app keeps a blurred, non-interactive copy at its origin. */
+   .lane-output--detached {
+    filter: blur(2px);
+    opacity: 0.35;
+    pointer-events: none;
+    user-select: none;
+   }
   </style>
   <script type="module" src="/field.mjs"></script>
  </head>
@@ -10031,6 +10099,7 @@
     formatExportLine,
     formatHashOptions,
     formatImportLine,
+    formatLaneAppRoute,
     formatLanePath,
     formatLaneRoutes,
     formatMinimapScalePercent,
@@ -10084,6 +10153,7 @@
     parseFixedDecimalsInput,
     parseHashOptions,
     parseImportLine,
+    parseLaneAppRoute,
     parseLaneFeatures,
     parseLanePath,
     parseLaneRoutes,
@@ -10380,6 +10450,7 @@
     formatExportLine,
     formatHashOptions,
     formatImportLine,
+    formatLaneAppRoute,
     formatLanePath,
     formatLaneRoutes,
     formatLineTimestamp,
@@ -10480,6 +10551,7 @@
     parseFixedDecimalsInput,
     parseHashOptions,
     parseImportLine,
+    parseLaneAppRoute,
     parseLaneFeatures,
     parseLanePath,
     parseLaneRoutes,

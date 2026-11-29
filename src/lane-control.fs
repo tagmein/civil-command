@@ -90,6 +90,11 @@
  { is-lane-fullscreen false }
  { fullscreen-was-pinned false }
  { unlocking-export-packages false }
+ { app-mode false }
+ { app-route null }
+ { app-lane-id null }
+ { app-session-id '' }
+ { app-return-el null }
 ]
 [ match
  { $window.localStorage.getItem (
@@ -526,6 +531,66 @@
   ) }
  ]
  $sess
+)
+; to scope.resolve-app-route (
+ -- Resolves the reserved /.app/<laneId> route from the current URL, or null in workspace mode
+ ; to route-url [ match
+  { $location.search : ; add $location.pathname $location.search }
+  { true : $location.pathname }
+ ]
+ [ match
+  { $parseLaneAppRoute : !parseLaneAppRoute $route-url }
+  { true : null }
+ ]
+)
+; to scope.return-to-workspace (
+ -- Focuses the opener and closes a standalone app window, or navigates back to the workspace when opened directly
+ ; to opener [ match { $window.opener : $window.opener } { true : null } ]
+ [ match
+  { $opener (
+   [ match { $opener.focus : !opener.focus } ]
+   [ match { $window.close : !window.close } ]
+   null
+  ) }
+  { true (
+   [ match
+    { $location.assign : !location.assign '/' }
+    { true : ; set '/' location.href }
+   ]
+  ) }
+ ]
+)
+; to scope.prepare-app-mode (
+ -- Configures single-lane app mode from the reserved dot route before session initialization
+ ; to route !scope.resolve-app-route
+ [ match
+  { $route (
+   ; set true scope.app-mode
+   ; set $route scope.app-route
+   ; set $route.laneId scope.app-lane-id
+   ; to sid [ match { $route.sessionId : $route.sessionId } { true : '' } ]
+   ; set $sid scope.app-session-id
+   [ match
+    { [ and [ propertyIsGreaterThan 0 sid.length ] $switchTabSession ] : !switchTabSession $data $window $sid }
+   ]
+   ; to root-el [ match { $document.documentElement : $document.documentElement } { true : null } ]
+   [ match
+    { $root-el (
+     ; to classes [ match { $root-el.classList : $root-el.classList } { true : null } ]
+     [ match
+      { $classes : !classes.add cc-app-mode }
+      { true : ; set 'cc-app-mode' root-el.className }
+     ]
+    ) }
+   ]
+   ; to return-btn !document.createElement button
+   ; assign $return-btn { className cc-app-return } { textContent '← Workspace' } { title 'Return to Civil Command workspace' }
+   !return-btn.addEventListener click $scope.return-to-workspace
+   !document.body.appendChild $return-btn
+   ; set $return-btn scope.app-return-el
+  ) }
+ ]
+ $route
 )
 ; to scope.init-session (
  -- Initializes two-level browser/tab session state, migrates legacy catalog, and loads open packages
@@ -5015,8 +5080,12 @@
 )
 ; to scope.update-url (
  -- Updates browser URL pathname to reflect current lane IDs and active tabs/tables while preserving search and hash, and recomputes session draft state
- ; to pathname !formatLaneRoutes $scope.lanes
+ ; to pathname [ match
+  { [ and { $scope.app-mode } { $formatLaneAppRoute } ] : !formatLaneAppRoute $scope.app-lane-id $scope.app-session-id }
+  { true : !formatLaneRoutes $scope.lanes }
+ ]
  ; to search [ match
+  { $scope.app-mode : '' }
   { $location.search : $location.search }
   { true : '' }
  ]
@@ -5024,9 +5093,13 @@
   { $location.hash : $location.hash }
   { true : '' }
  ]
+ ; to current-pathname [ match
+  { $scope.app-mode : ; add $location.pathname $location.search }
+  { true : $location.pathname }
+ ]
  ; to url ; add [ ; add $pathname $search ] $hash
  [ match
-  { [ propertyIs $location.pathname pathname ] : null }
+  { [ propertyIs $current-pathname pathname ] : null }
   { true : !history.pushState null '' $url }
  ]
  !scope.recompute-session-dirty
@@ -5932,6 +6005,27 @@
  ; set $next-sync-seq scope.sync-seq
  !scope.begin-session-status-pending 'Loading…'
  ; try (
+  [ match
+   { $scope.app-mode (
+    ; to app-route !scope.resolve-app-route
+    [ match
+     { $app-route (
+      ; set $app-route.laneId scope.app-lane-id
+      ; to app-sid [ match { $app-route.sessionId : $app-route.sessionId } { true : '' } ]
+      ; set $app-sid scope.app-session-id
+      ; to app-tab [ match { $app-route.tab : $app-route.tab } { true : view } ]
+      !scope.clear
+      ; to app-lane !scope.open $scope.app-lane-id $app-tab '' null true
+      [ match
+       { $app-lane.load-task : !app-lane.load-task.wait }
+      ]
+      ; to app-title [ match { $app-lane.title : $app-lane.title } { true : 'Lane' } ]
+      ; set $app-title document.title
+     ) }
+     { true : !scope.clear }
+    ]
+   ) }
+   { true (
   !scope.clear
   ; to routes !parseLaneRoutes $location.pathname
   ; to bg-tasks {}
@@ -5970,6 +6064,8 @@
       null
      )
     )
+   ) }
+  ]
    ) }
   ]
  ) (
@@ -7450,7 +7546,11 @@
   { $rails.sync-preferences-menu : !rails.sync-preferences-menu }
  ]
  ; try (
+  !scope.prepare-app-mode
   !scope.init-session
+  [ match
+   { $scope.app-mode : null }
+   { true (
   ; to initial-routes !parseLaneRoutes $location.pathname
   ; to saved-is-empty [ match
    { [ propertyIs '/' scope.saved-pathname ] : true }
@@ -7487,6 +7587,8 @@
    ) }
    { [ and { propertyIs 0 initial-routes.length } { propertyIs false saved-is-empty } ] : !navigate-to-session-pathname $scope.saved-pathname }
   ]
+   ) }
+  ]
   !scope.load-preferences-lane
   !scope.load-clock-timezone
   !window.addEventListener popstate $scope.sync
@@ -7521,7 +7623,7 @@
  ]
  ; to dirs-disabled !scope.is-session-dirs-disabled
  [ match
-  { [ and { propertyIs false dirs-disabled } { propertyIs false scope.session-data-dir-confirmed } ] : !dir-modal.open-confirm }
+  { [ and { propertyIs false scope.app-mode } { propertyIs false dirs-disabled } { propertyIs false scope.session-data-dir-confirmed } ] : !dir-modal.open-confirm }
  ]
 )
 ; to track-pointer-y (
