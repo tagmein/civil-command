@@ -1463,6 +1463,43 @@ test('FieldScript execution guards: while loops, self-growing each, sync/async r
  assert.match(slowOut.results[1].error, /FieldScript execution timed out after 30ms/)
 })
 
+test('FieldScript sourceCache supplies nested loads without fetch or bypassing load guards', async t => {
+ const fetched = []
+ t.mock.method(globalThis, 'fetch', async url => {
+  fetched.push(url)
+  return { text: async () => '42\n' }
+ })
+ const sources = {
+  '/entry.fs': '; load /leaf.fs\n',
+  '/leaf.fs': '7\n',
+  '/cycle.fs': '; load /cycle.fs\n',
+  '/siblings.fs': '; load /leaf.fs\n; load /leaf.fs\n',
+  '/not-text.fs': null,
+ }
+ for (const sourceCache of [sources, new Map(Object.entries(sources))]) {
+  assert.equal(await field({}, { sourceCache }).load(' /entry.fs '), 7)
+  assert.equal(await field({}, { sourceCache }).load('/siblings.fs'), 7)
+ }
+ const sourceCache = new Map(Object.entries(sources))
+ const readCache = t.mock.method(sourceCache, 'get')
+ for (const [opts, pathname, error, reads] of [
+  [{ disallowLoad: true }, '/entry.fs', /load is disabled/, 0],
+  [{}, '/cycle.fs', /Cyclic FieldScript load detected/, 1],
+  [{ limits: { maxLoadDepth: 1 } }, '/entry.fs', /Maximum FieldScript load depth/, 1],
+  [{ limits: { maxTotalLoads: 2 } }, '/siblings.fs', /Maximum FieldScript total loads/, 2],
+  [{ limits: { maxCallDepth: 1 } }, '/entry.fs', /Maximum FieldScript call stack depth/, 1],
+ ]) {
+  readCache.mock.resetCalls()
+  await assert.rejects(() => field({}, { sourceCache, ...opts }).load(pathname), error)
+  assert.equal(readCache.mock.callCount(), reads)
+ }
+ assert.deepEqual(fetched, [])
+ const f = field({}, { sourceCache })
+ assert.equal(await f.load('/missing.fs'), 42)
+ assert.equal(await f.load('/not-text.fs'), 42)
+ assert.deepEqual(fetched, ['/missing.fs', '/not-text.fs'])
+})
+
 test('FieldScript load cycle / depth / total guards and parser / AST size limits', async () => {
  const origFetch = globalThis.fetch
  const files = new Map([

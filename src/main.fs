@@ -112,9 +112,6 @@
 ; assign $boot-loading-el { className cc-loading } { textContent 'Loading workspace…' } { hidden false }
 !document.body.appendChild $boot-loading-el
 !console.log $data
-; to state ; object
-= ; set [ !data.get @1 ] state @1
- session
 = ; to @1 !document.createElement @2
  table table
  tableHead thead

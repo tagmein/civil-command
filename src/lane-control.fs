@@ -6005,20 +6005,24 @@
  ]
  $resolved
 )
-; to read-stored-clock-key (
- -- Reads a clock preference key from workspace KV with localStorage fallback
- ; to { key-name } $argv
- ; to stored !data.get $key-name
- ; to fallback-local [ match
+; to with-local-clock-fallback (
+ ; to { key-name stored } $argv
+ ; to needs-fallback [ match
+  { [ propertyIs null stored ] : true }
+  { [ propertyIs undefined stored ] : true }
+  { [ propertyIs '' stored ] : true }
+  { true : false }
+ ]
+ [ match
+  { [ propertyIs false needs-fallback ] : $stored }
   { $window.localStorage.getItem : !window.localStorage.getItem $key-name }
   { true : null }
  ]
- [ match
-  { [ propertyIs null stored ] : $fallback-local }
-  { [ propertyIs undefined stored ] : $fallback-local }
-  { [ propertyIs '' stored ] : $fallback-local }
-  { true : $stored }
- ]
+)
+; to read-stored-clock-key (
+ -- Reads a clock preference key from workspace KV with localStorage fallback
+ ; to { key-name } $argv
+ !with-local-clock-fallback $key-name [ !data.get $key-name ]
 )
 ; to scope.get-clock-display-options (
  -- Resolves active clock display options ({ timeZone, shortZone, offset, label, selectedValue, hourFormat, showTimeZone, intl }) from clock preferences and preferences.timezones
@@ -6091,7 +6095,19 @@
 )
 ; to scope.load-clock-timezone (
  -- Loads the selected top-rail clock timezone, 12/24-hour format, and show-seconds preferences from workspace KV (or localStorage fallback)
- ; to raw !read-stored-clock-key clock-timezone
+ ; to { raw raw-hr raw-sec } [ match
+  { $kvGetMany (
+   ; to { stored-tz stored-hr stored-sec } !kvGetMany $data { clock-timezone clock-hour-format clock-show-seconds }
+   { [ !with-local-clock-fallback clock-timezone $stored-tz ]
+    [ !with-local-clock-fallback clock-hour-format $stored-hr ]
+    [ !with-local-clock-fallback clock-show-seconds $stored-sec ] }
+  ) }
+  { true (
+   { [ !read-stored-clock-key clock-timezone ]
+    [ !read-stored-clock-key clock-hour-format ]
+    [ !read-stored-clock-key clock-show-seconds ] }
+  ) }
+ ]
  ; to resolved [ match
   { [ propertyIs null raw ] : browser }
   { [ propertyIs undefined raw ] : browser }
@@ -6104,14 +6120,12 @@
    ]
   ) }
  ]
- ; to raw-hr !read-stored-clock-key clock-hour-format
  ; to resolved-hr [ match
   { $normalizeClockHourFormat : !normalizeClockHourFormat $raw-hr $window.Intl }
   { [ propertyIs '24h' raw-hr ] : '24h' }
   { [ propertyIs '24' raw-hr ] : '24h' }
   { true : '12h' }
  ]
- ; to raw-sec !read-stored-clock-key clock-show-seconds
  ; to resolved-sec [ match
   { $normalizeClockShowSeconds : !normalizeClockShowSeconds $raw-sec }
   { [ propertyIs false raw-sec ] : false }
@@ -6367,32 +6381,20 @@
   { true : null }
  ]
 )
-; to scope.apply-preferences-state (
- -- Applies evaluated preferences state (interface.backgroundColor, interface.scrollbarColor, top-rail chips, and timezones) to the document
- ; to { pref-state } $argv
- ; to raw-bg $pref-state.interface.backgroundColor
- ; to trimmed [ match
-  { $raw-bg (
-   [ match
-    { $raw-bg.trim : !raw-bg.trim }
-    { true : '' }
-   ]
-  ) }
-  { true : '' }
- ]
- ; to resolved-bg [ match
-  { [ propertyIs '' trimmed ] : $default-body-bg }
-  { true : $trimmed }
- ]
+; to resolve-theme-scrollbar (
+ ; to { raw-sb } $argv
  [ match
-  { $document.body.style : ; set $resolved-bg document.body.style.backgroundColor }
- ]
- ; to resolved-sb [ match
-  { $resolveScrollbarColor : !resolveScrollbarColor $pref-state.interface.scrollbarColor $default-scrollbar-color }
+  { $resolveScrollbarColor : !resolveScrollbarColor $raw-sb $default-scrollbar-color }
   { true (
    ; to fallback-css ; add $default-scrollbar-color ' transparent'
    ; object { color $default-scrollbar-color } { css $fallback-css } { thumb $default-scrollbar-color } { track transparent }
   ) }
+ ]
+)
+; to apply-theme-styles (
+ ; to { bg resolved-sb } $argv
+ [ match
+  { $document.body.style : ; set $bg document.body.style.backgroundColor }
  ]
  ; to root-style $document.documentElement.style
  [ match
@@ -6419,6 +6421,61 @@
    ]
   ) }
  ]
+)
+; to theme-bg-key civil-command.preferences.backgroundColor
+; to theme-scrollbar-key civil-command.preferences.scrollbarColor
+; to apply-cached-theme (
+ ; try (
+  ; to storage $window.localStorage
+  [ match
+   { $storage.getItem (
+    ; to bg !storage.getItem $theme-bg-key
+    ; to sb !storage.getItem $theme-scrollbar-key
+    [ match
+     { $bg : !apply-theme-styles $bg [ !resolve-theme-scrollbar $sb ] }
+     { $sb : !apply-theme-styles $default-body-bg [ !resolve-theme-scrollbar $sb ] }
+    ]
+   ) }
+  ]
+ ) (
+  ; to { err } $argv
+  [ match { $console.warn : !console.warn 'Could not load cached theme:' $err } ]
+ )
+)
+; to scope.apply-preferences-state (
+ -- Applies evaluated preferences state (interface.backgroundColor, interface.scrollbarColor, top-rail chips, and timezones) to the document
+ ; to { pref-state } $argv
+ ; to raw-bg $pref-state.interface.backgroundColor
+ ; to trimmed [ match
+  { $raw-bg.trim : !raw-bg.trim }
+  { true : '' }
+ ]
+ ; to resolved-bg [ match
+  { [ propertyIs '' trimmed ] : $default-body-bg }
+  { true : $trimmed }
+ ]
+ ; to resolved-sb !resolve-theme-scrollbar $pref-state.interface.scrollbarColor
+ !apply-theme-styles $resolved-bg $resolved-sb
+ ; try (
+  ; to storage $window.localStorage
+  [ match
+   { $scope.preferences-lane-id (
+    [ match
+     { $storage.setItem (
+      !storage.setItem $theme-bg-key $resolved-bg
+      !storage.setItem $theme-scrollbar-key $resolved-sb.color
+     ) }
+    ]
+   ) }
+   { $storage.removeItem (
+    !storage.removeItem $theme-bg-key
+    !storage.removeItem $theme-scrollbar-key
+   ) }
+  ]
+ ) (
+  ; to { err } $argv
+  [ match { $console.warn : !console.warn 'Could not update cached theme:' $err } ]
+ )
  ; to top-elements [ match
   { [ !window.Array.isArray $pref-state.interface.rails.top.elements ] : $pref-state.interface.rails.top.elements }
   { true : {} }
@@ -6576,15 +6633,6 @@
  [ match
   { [ propertyIs '' clean-id ] : null }
   { true (
-   ; to prev-timer [ get scope.cron-timers $clean-id ]
-   [ match
-    { $prev-timer (
-     [ match
-      { $window.clearInterval : !window.clearInterval $prev-timer }
-     ]
-     !window.Reflect.deleteProperty $scope.cron-timers $clean-id
-    ) }
-   ]
    ; to features [ match
     { $raw-features (
      [ match
@@ -6605,6 +6653,16 @@
        ]
       ) }
      ]
+    ) }
+   ]
+   -- Check after the async feature read: lane sync may already have scheduled this timer.
+   ; to prev-timer [ get scope.cron-timers $clean-id ]
+   [ match
+    { $prev-timer (
+     [ match
+      { $window.clearInterval : !window.clearInterval $prev-timer }
+     ]
+     !window.Reflect.deleteProperty $scope.cron-timers $clean-id
     ) }
    ]
    ; to should-run [ propertyIs true features.runEvery30Minutes ]
@@ -7384,6 +7442,8 @@
 )
 ; to scope.init (
  -- Initializes session & packages, reconciles initial URL lane routes, subscribes to popstate, beforeunload, and agent SSE events, loads global preferences, syncs URL lanes, and applies preferences
+ !apply-cached-theme
+ ; to preferences-task null
  !scope.begin-session-status-pending 'Loading…'
  ; to scope.preferences-loading true
  [ match
@@ -7431,7 +7491,15 @@
   !scope.load-clock-timezone
   !window.addEventListener popstate $scope.sync
   !window.addEventListener beforeunload $scope.handle-before-unload
-  !scope.sync
+  [ match
+   { $createIdleTracker (
+    ; to boot-tracker !createIdleTracker
+    ; to sync-task !boot-tracker.spawn $scope.sync
+    ; set [ !boot-tracker.spawn $scope.apply-preferences ] preferences-task
+    !sync-task.wait
+   ) }
+   { true : !scope.sync }
+  ]
  ) (
   ; to { err } $argv
   [ match
@@ -7444,7 +7512,10 @@
  [ match
   { $rails.sync-preferences-menu : !rails.sync-preferences-menu }
  ]
- !scope.apply-preferences
+ [ match
+  { $preferences-task : !preferences-task.wait }
+  { true : !scope.apply-preferences }
+ ]
  [ match
   { $subscribeAgentEvents : !subscribeAgentEvents $scope.handle-agent-event $window }
  ]

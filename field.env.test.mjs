@@ -135,6 +135,19 @@ function getStatus(port, hostHeader, origin) {
  })
 }
 
+function httpRequest(port, pathname, method = 'GET', headers = {}) {
+ return new Promise((resolve, reject) => {
+  const req = http.request({ hostname: '127.0.0.1', port, path: pathname, method, headers }, res => {
+   const chunks = []
+   res.on('data', chunk => chunks.push(chunk))
+   res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
+   res.on('error', reject)
+  })
+  req.on('error', reject)
+  req.end()
+ })
+}
+
 test('.env.local configures listen address, public origin, and socket timeouts', async t => {
  const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cc-env-local-'))
  const port = await freePort()
@@ -200,16 +213,7 @@ test('start gzips static assets and revalidates them with a weak ETag', async t 
   CC_VAULT_KEY_FILE: path.join(dir, 'vault.json'),
  }))
 
- const request = (pathname, method = 'GET', headers = {}) => new Promise((resolve, reject) => {
-  const req = http.request({ hostname: '127.0.0.1', port, path: pathname, method, headers }, res => {
-   const chunks = []
-   res.on('data', chunk => chunks.push(chunk))
-   res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }))
-   res.on('error', reject)
-  })
-  req.on('error', reject)
-  req.end()
- })
+ const request = httpRequest.bind(null, port)
  const compressed = await request('/field.mjs', 'GET', { 'Accept-Encoding': 'gzip' })
  assert.equal(compressed.status, 200)
  assert.equal(compressed.headers['cache-control'], 'no-cache')
@@ -235,6 +239,85 @@ test('start gzips static assets and revalidates them with a weak ETag', async t 
  const worker = await request('/sw.js')
  assert.equal(worker.status, 200)
  assert.equal(worker.headers['cache-control'], 'no-cache')
+})
+
+test('start bundles app sources with gzip and revalidates edits with a weak ETag', async t => {
+ const dir = await fs.promises.mkdtemp(path.join(os.tmpdir(), 'cc-app-sources-'))
+ let server
+ t.after(async () => {
+  if (server && server.child.exitCode === null && server.child.signalCode === null) {
+   const exited = once(server.child, 'exit')
+   server.child.kill('SIGTERM')
+   await exited
+  }
+  await fs.promises.rm(dir, { recursive: true, force: true })
+ })
+ const port = await freePort()
+ const srcDir = path.join(dir, 'src')
+ const repoSrc = path.join(repoRoot, 'src')
+ await fs.promises.mkdir(srcDir)
+ const names = (await fs.promises.readdir(repoSrc, { withFileTypes: true }))
+  .filter(entry => entry.isFile() && !entry.name.startsWith('.') && entry.name.endsWith('.fs'))
+  .map(entry => entry.name).sort()
+ const sources = Object.fromEntries(await Promise.all(names.map(async name => {
+  const text = await fs.promises.readFile(path.join(repoSrc, name), 'utf8')
+  await fs.promises.writeFile(path.join(srcDir, name), text)
+  return [`/src/${name}`, text]
+ })))
+ await fs.promises.writeFile(path.join(srcDir, '.hidden.fs'), 'hidden')
+ await fs.promises.writeFile(path.join(srcDir, 'notes.txt'), 'not a script')
+ const vaultKeyFile = path.join(srcDir, 'server-only.fs')
+ await fs.promises.writeFile(vaultKeyFile, 'not a public script')
+ server = await startServer(dir, childEnvironment(dir, {
+  HOST: '127.0.0.1',
+  PORT: String(port),
+  CC_VAULT_KEY_FILE: vaultKeyFile,
+ }))
+
+ const request = httpRequest.bind(null, port, '/api/app-sources')
+ const gzip = { 'Accept-Encoding': 'gzip', Origin: `http://127.0.0.1:${port}` }
+ const compressed = await request('GET', gzip)
+ assert.equal(compressed.status, 200)
+ assert.equal(compressed.headers['content-type'], 'application/json; charset=utf-8')
+ assert.equal(compressed.headers['content-encoding'], 'gzip')
+ assert.equal(compressed.headers['cache-control'], 'no-cache')
+ assert.equal(compressed.headers.vary, 'Accept-Encoding')
+ assert.match(compressed.headers.etag, /^W\/".+"$/)
+ const raw = gunzipSync(compressed.body)
+ const payload = JSON.parse(raw)
+ assert.deepEqual(payload, { ok: true, sources })
+ assert.deepEqual(Object.keys(payload.sources), names.map(name => `/src/${name}`))
+
+ const conditional = { ...gzip, 'If-None-Match': compressed.headers.etag }
+ const cached = await request('GET', conditional)
+ assert.equal(cached.status, 304)
+ assert.equal(cached.headers.etag, compressed.headers.etag)
+ assert.equal(cached.body.length, 0)
+ const head = await request('HEAD', gzip)
+ assert.equal(head.status, 200)
+ assert.equal(head.headers.etag, compressed.headers.etag)
+ assert.equal(head.headers['content-encoding'], undefined)
+ assert.equal(Number(head.headers['content-length']), raw.length)
+ assert.equal(head.body.length, 0)
+
+ const edited = `!${sources['/src/main.fs'].slice(1)}`
+ const editedPath = path.join(srcDir, 'main.fs')
+ await fs.promises.writeFile(editedPath, edited)
+ // Make the mtime change deterministic even on coarse-resolution filesystems.
+ const now = new Date()
+ await fs.promises.utimes(editedPath, now, new Date(now.getTime() + 2000))
+ const refreshed = await request('GET', { ...conditional, 'Accept-Encoding': 'gzip;q=0' })
+ assert.equal(refreshed.status, 200)
+ assert.notEqual(refreshed.headers.etag, compressed.headers.etag)
+ assert.equal(refreshed.headers['content-encoding'], undefined)
+ assert.deepEqual(JSON.parse(refreshed.body), { ok: true, sources: { ...sources, '/src/main.fs': edited } })
+
+ const forbidden = await request('GET', { ...conditional, Origin: 'https://other.example.com' })
+ assert.equal(forbidden.status, 403)
+ assert.equal(JSON.parse(forbidden.body).ok, false)
+ const unsupported = await request('POST')
+ assert.equal(unsupported.status, 405)
+ assert.equal(unsupported.headers.allow, 'GET, HEAD')
 })
 
 function createMemoryStorage(initialEntries = null) {
