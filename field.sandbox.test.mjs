@@ -2939,8 +2939,10 @@ test('data batch authorizes all reads before fetching, memoizes lane ownership, 
  }
 })
 
-test('httpKV.getMany slices distinct keys and restores the requested order', async t => {
+test('httpKV.getMany dispatches slices concurrently with a four-request bound and restores order', async t => {
  const batches = []
+ let inFlight = 0
+ let maxInFlight = 0
  const origin = await listenKvTestServer(t, async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/api/data/batch') {
    res.writeHead(500).end('Expected a batch POST')
@@ -2950,28 +2952,45 @@ test('httpKV.getMany slices distinct keys and restores the requested order', asy
   for await (const chunk of req) chunks.push(chunk)
   const { keys } = JSON.parse(Buffer.concat(chunks).toString('utf8'))
   batches.push(keys)
+  maxInFlight = Math.max(maxInFlight, ++inFlight)
+  await new Promise(resolve => setTimeout(resolve, keys[0] === 'scope.key-0' ? 50 : 20))
+  inFlight--
   res.writeHead(200, { 'Content-Type': 'application/json' })
   res.end(JSON.stringify({ ok: true, values: keys.map(key => key === 'scope.key-500' ? null : `value:${key}`) }))
  })
  const kv = httpKV({ baseUrl: `${origin}/api/data`, switchable: true }).namespace('scope')
- const distinct = Array.from({ length: 503 }, (_, i) => `key-${i}`)
- const requested = [distinct[0], ...distinct, distinct[501], distinct[499]]
+ const distinct = Array.from({ length: 2300 }, (_, i) => `key-${i}`)
+ const requested = [distinct[0], ...distinct, distinct[501], distinct[499], distinct[500]]
  const fullKeys = distinct.map(key => `scope.${key}`)
  assert.deepEqual(await kv.getMany(requested), requested.map(key => key === 'key-500' ? null : `value:scope.${key}`))
- assert.deepEqual(batches, [fullKeys.slice(0, 500), fullKeys.slice(500)])
+ assert.ok(maxInFlight > 1 && maxInFlight <= 4, `Observed ${maxInFlight} concurrent batches`)
+ assert.deepEqual(
+  batches.sort((a, b) => fullKeys.indexOf(a[0]) - fullKeys.indexOf(b[0])),
+  [0, 500, 1000, 1500, 2000].map(start => fullKeys.slice(start, start + 500))
+ )
 })
 
 test('httpKV.getMany falls back to single reads when the backend does not support batching', async t => {
- for (const status of [404, 405]) {
-  await t.test(`HTTP ${status}`, async t => {
+ for (const [status, mixed] of [[404, false], [405, false], [404, true]]) {
+  await t.test(`HTTP ${status}${mixed ? ' with a successful in-flight batch' : ''}`, async t => {
    let batchAttempts = 0
    const gets = []
-   const origin = await listenKvTestServer(t, (req, res) => {
+   const distinct = Array.from({ length: 2100 }, (_, i) => `key-${i}`)
+   const expectedValue = key => key === 'key-501' || key === 'key-1001' ? null : `value:${key}`
+   const origin = await listenKvTestServer(t, async (req, res) => {
     const url = new URL(req.url, 'http://localhost')
     if (url.pathname === '/api/data/batch' && req.method === 'POST') {
      batchAttempts++
-     req.resume()
-     res.writeHead(status).end('Batching unavailable')
+     const chunks = []
+     for await (const chunk of req) chunks.push(chunk)
+     const { keys } = JSON.parse(Buffer.concat(chunks))
+     const succeeds = mixed && keys[0] === 'key-500'
+     await new Promise(resolve => setTimeout(resolve, succeeds ? 40 : 20))
+     if (succeeds) {
+      res.writeHead(200, { 'Content-Type': 'application/json' })
+      res.end(JSON.stringify({ ok: true, values: keys.map(expectedValue) }))
+     }
+     else res.writeHead(status).end('Batching unavailable')
      return
     }
     if (url.pathname !== '/api/data' || req.method !== 'GET') {
@@ -2980,14 +2999,16 @@ test('httpKV.getMany falls back to single reads when the backend does not suppor
     }
     const key = url.searchParams.get('key')
     gets.push(key)
-    if (key === 'missing') res.writeHead(404).end('Not found')
-    else res.writeHead(200).end(`value:${key}`)
+    if (expectedValue(key) === null) res.writeHead(404).end('Not found')
+    else res.writeHead(200).end(expectedValue(key))
    })
    const kv = httpKV({ baseUrl: `${origin}/api/data`, switchable: true })
-   assert.deepEqual(await kv.getMany(['b', 'missing', 'a', 'b']), ['value:b', null, 'value:a', 'value:b'])
+   const requested = [...distinct, distinct[501], distinct[1001], distinct[0]]
+   assert.deepEqual(await kv.getMany(requested), requested.map(expectedValue))
    assert.deepEqual(await kv.namespace('scope').getMany(['b']), ['value:scope.b'])
-   assert.equal(batchAttempts, 1)
-   assert.deepEqual(gets.sort(), ['a', 'b', 'missing', 'scope.b'])
+   assert.equal(batchAttempts, 4)
+   const fallback = mixed ? [...distinct.slice(0, 500), ...distinct.slice(1000)] : distinct
+   assert.deepEqual(gets.sort(), [...fallback, 'scope.b'].sort())
   })
  }
 })

@@ -1,7 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { execFile } from 'node:child_process'
 import fs from 'node:fs/promises'
+import http from 'node:http'
 import path from 'node:path'
+import { promisify } from 'node:util'
+import { handleAgentApiRequest } from './agent-api.mjs'
+import { createDataProxyHandler } from './data-proxy.mjs'
+import { SESSION_TOKEN_HEADER } from './data.mjs'
+import { MAX_KV_VALUE_BYTES } from './kv-config.mjs'
+import { compactLaneChunks, createCapabilityToken, createServerSecretStore, sessionMetaKey, sessionPackagesBase } from './storage.mjs'
 import {
  CELL_FLAGS,
  DATA_COLUMN_TYPES,
@@ -261,12 +269,9 @@ test('lane batch loaders preserve paged row and script order, schemas, flags, an
   { id: 'last', values: { value: 'last' } },
  ])
  assert.deepEqual(tables[1].rows, [{ id: 'sole', values: { value: 'other table' } }])
- const schemaKeys = tableIds.map(id => tableSchemaKey(laneId, id))
- const rowIndexKeys = [first, second].map(id => `${tableRowsBase(laneId, id)}-index`)
- for (const group of [schemaKeys, rowIndexKeys]) {
-  assert.deepEqual(batches.filter(keys => keys.some(key => group.includes(key))), [group])
-  assert.ok(group.every(key => !gets.includes(key)), 'Table metadata must not be fetched individually')
- }
+ const metadataKeys = tableIds.flatMap(id => [tableSchemaKey(laneId, id), `${tableRowsBase(laneId, id)}-index`])
+ assert.deepEqual(batches[1], metadataKeys)
+ assert.ok(metadataKeys.every(key => !gets.includes(key)), 'Table metadata must not be fetched individually')
  assert.deepEqual(await readPagedIds(kv, rowBase), { exists: true, ids: ['row/chunked', 'missing', 'bad-row', 'last'] })
 
  const script = await loadLaneScript(kv, laneData, laneId)
@@ -313,11 +318,172 @@ test('lane batch loaders still migrate legacy scripts and tables', async () => {
  await kv.set(`${laneScriptBase(laneId)}-index`, '{"ids":["stale"]}')
  await kv.set(scriptLineKey(laneId, 'stale'), '-- obsolete')
  await laneData.set('script', '["-- first","-- second"]')
- const migrated = await loadLaneScript(kv, laneData, laneId)
+ // Standalone legacy clients must still be read through their own namespace.
+ const standalone = { get: key => laneData.get(key), delete: key => laneData.delete(key) }
+ const migrated = await loadLaneScript(kv, standalone, laneId)
  assert.deepEqual(migrated.records.map(record => record.text), ['-- first', '-- second'])
  assert.equal(await laneData.get('script'), null)
  assert.equal(await kv.get(scriptLineKey(laneId, 'stale')), null)
  assert.deepEqual(await loadLaneScript(kv, laneData, laneId), migrated)
+})
+
+test('modern lane tables and scripts combine legacy and split metadata reads', async () => {
+ const { kv, batches, gets } = makeReadTrackingKv(new Map())
+ const laneId = 'three-waves'
+ const laneData = kv.namespace(laneId)
+ const tableIds = ['first', 'second']
+ const column = { id: 'value', name: 'Value', type: 'text' }
+ await saveLaneTables(kv, laneData, laneId, tableIds.map(id => ({
+  id, name: id, columns: [column], rows: [{ id: 'row', values: { value: id } }],
+ })))
+ await kv.set(`${laneScriptBase(laneId)}-index`, '{"v":1,"ids":["a","b"]}')
+ for (const id of ['a', 'b']) await kv.set(scriptLineKey(laneId, id), `-- ${id}`)
+ batches.length = 0
+ gets.length = 0
+
+ assert.deepEqual((await loadLaneTables(kv, laneData, laneId)).map(t => t.rows[0].values.value), tableIds)
+ assert.equal((await loadLaneScript(kv, laneData, laneId)).records.length, 2)
+ assert.deepEqual(batches, [
+  [`${laneId}.tables`, `${laneTablesBase(laneId)}-index`],
+  tableIds.flatMap(id => [tableSchemaKey(laneId, id), `${tableRowsBase(laneId, id)}-index`]),
+  tableIds.map(id => tableRowKey(laneId, id, 'row')),
+  [`${laneId}.script`, `${laneScriptBase(laneId)}-index`],
+  ['a', 'b'].map(id => scriptLineKey(laneId, id)),
+ ])
+ assert.deepEqual(gets, [])
+})
+
+test('compactLaneChunks removes legacy chunks and pages without changing stored values', async () => {
+ const store = new Map()
+ const { kv } = makeReadTrackingKv(store)
+ const laneId = 'compact.lane'
+ const tableId = 'table'
+ const tableBase = laneTablesBase(laneId)
+ const scriptBase = laneScriptBase(laneId)
+ const rowBase = tableRowsBase(laneId, tableId)
+ const longText = 'テスト🌿'.repeat(30)
+ const updatedAt = '2026-04-04T14:00:00.000Z'
+ const idsByIndex = new Map([[tableBase, [tableId]], [rowBase, ['second', 'first']], [scriptBase, ['b', 'a']]])
+ for (const [base, ids] of idsByIndex) {
+  await kv.set(`${base}-index`, JSON.stringify({ v: 1, count: ids.length, pages: ids.length }))
+  for (const [i, id] of ids.entries()) await kv.set(`${base}-pages/${i}`, JSON.stringify([id]))
+ }
+ const values = new Map([
+  [tableSchemaKey(laneId, tableId), { id: tableId, name: longText, columns: [{ id: 'value', name: 'Value', type: 'text' }] }],
+  [tableRowKey(laneId, tableId, 'second'), { values: { value: longText }, flags: { value: 'unknown' } }],
+  [tableRowKey(laneId, tableId, 'first'), { values: { value: longText }, flags: { value: 'incorrect' } }],
+  [tableViewsKey(laneId, tableId), { activeViewId: 'v', views: [{ id: 'v', name: longText, filters: [] }] }],
+  [tableUpdatesKey(laneId, tableId), [{ id: 'update', name: longText, triggeredAt: updatedAt }]],
+  [scriptLineKey(laneId, 'b'), { id: 'b', text: `-- ${longText}`, updatedAt, setBy: { laneId: 'source', lineId: 'origin' } }],
+  [scriptLineKey(laneId, 'a'), { id: 'a', text: `-- ${longText}`, updatedAt }],
+ ].map(([key, value]) => [key, JSON.stringify(value, null, 2)]))
+ for (const [key, raw] of values) await kvSetChunked(kv, key, raw, 64)
+ const chunksBefore = [...store.keys()].filter(key => key.includes('.chunks/')).length
+ assert.ok(chunksBefore > 20)
+ const laneData = kv.namespace(laneId)
+ const tablesBefore = await loadLaneTables(kv, laneData, laneId)
+ const scriptBefore = await loadLaneScript(kv, laneData, laneId)
+ const set = kv.set
+ const del = kv.delete
+ kv.set = (key, value, opts) => {
+  assert.deepEqual(opts, { skipTriggers: true })
+  return set(key, value)
+ }
+ kv.delete = (key, opts) => {
+  assert.deepEqual(opts, { skipTriggers: true })
+  return del(key)
+ }
+
+ assert.deepEqual(await compactLaneChunks(kv, laneId, { maxBytes: MAX_KV_VALUE_BYTES }), {
+  ok: true, laneId, inspectedKeys: 10, compactedKeys: 10, chunksRemoved: chunksBefore, pagesRemoved: 5,
+ })
+ assert.deepEqual([...store.keys()].filter(key => /(?:\.chunks|-pages)\//.test(key)), [])
+ for (const [key, raw] of values) assert.equal(store.get(key), raw)
+ for (const [base, ids] of idsByIndex) assert.deepEqual(JSON.parse(store.get(`${base}-index`)), { v: 1, ids })
+ assert.deepEqual(await loadLaneTables(kv, laneData, laneId), tablesBefore)
+ assert.deepEqual(await loadLaneScript(kv, laneData, laneId), scriptBefore)
+ const compactedStore = new Map(store)
+ assert.equal((await compactLaneChunks(kv, laneId)).compactedKeys, 0)
+ assert.deepEqual(store, compactedStore)
+})
+
+test('compaction can reduce chunk and page counts without inlining or rewriting incomplete records', async () => {
+ const store = new Map()
+ const { kv } = makeReadTrackingKv(store)
+ const laneId = 'partial-compaction'
+ const base = laneScriptBase(laneId)
+ const ids = Array.from({ length: 10 }, (_, i) => `${i}-${'x'.repeat(29)}`)
+ const [large, incomplete] = ids.map(id => scriptLineKey(laneId, id))
+ await kv.set(`${base}-index`, JSON.stringify({ pages: ids.length }))
+ for (const [i, id] of ids.entries()) await kv.set(`${base}-pages/${i}`, JSON.stringify([id]))
+ const raw = '🌿'.repeat(70)
+ await kvSetChunked(kv, large, raw, 64)
+ await kv.set(incomplete, '{"__cc_chunks":1,"n":2}')
+ await kv.set(`${incomplete}.chunks/0`, 'incomplete')
+ const out = await compactLaneChunks(kv, laneId, { maxBytes: 128 })
+ assert.equal(out.compactedKeys, 2)
+ assert.equal(out.pagesRemoved, 6)
+ assert.equal(out.chunksRemoved, 2)
+ assert.deepEqual(JSON.parse(store.get(large)), { __cc_chunks: 1, n: 3 })
+ assert.deepEqual(JSON.parse(store.get(`${base}-index`)), { v: 1, count: ids.length, pages: 4 })
+ assert.deepEqual((await readPagedIds(kv, base)).ids, ids)
+ assert.deepEqual(await kvGetChunkedMany(kv, [large, incomplete]), [raw, null])
+ assert.equal(store.get(incomplete), '{"__cc_chunks":1,"n":2}')
+})
+
+test('/api/agent/lane/compact rejects locked and unopened lanes and only notifies for changes', async t => {
+ const store = new Map()
+ const { kv } = makeReadTrackingKv(store)
+ const sessionId = 'compact-session'
+ await kv.set(sessionMetaKey(sessionId), JSON.stringify({ id: sessionId, activePackageId: DEFAULT_PACKAGE_ID }))
+ await kv.set(`${sessionPackagesBase(sessionId)}-index`, JSON.stringify({ ids: [DEFAULT_PACKAGE_ID, 'locked'] }))
+ for (const [laneId, pkg, hasPassphrase] of [
+  ['allowed', DEFAULT_PACKAGE_ID, false], ['locked-lane', 'locked', true], ['unopened-lane', 'unopened', false],
+ ]) {
+  await kv.set(packageMetaKey(pkg), JSON.stringify({ id: pkg, name: pkg, hasPassphrase }))
+  await registerLaneInPackage(kv, laneId, laneId, pkg)
+  await kv.set(`${laneScriptBase(laneId)}-index`, '{"ids":["line"]}')
+  await kvSetChunked(kv, scriptLineKey(laneId, 'line'), `-- ${'x'.repeat(130)}`, 64)
+ }
+ const secretStore = createServerSecretStore()
+ const { createAuthorizedRootKv, handleVaultApiRequest } = createDataProxyHandler({ backendKv: kv, secretStore, setAsDefaultStore: false })
+ const token = createCapabilityToken({ sessionId, packages: [DEFAULT_PACKAGE_ID], allowUnlocked: true }, secretStore)
+ const events = []
+ const eventHub = createAgentEventHub()
+ t.after(eventHub.subscribe(event => events.push(event)))
+ const server = http.createServer((req, res) => req.url === '/api/vault/session'
+  ? handleVaultApiRequest(req, res)
+  : handleAgentApiRequest(req, res, { secretStore, createAuthorizedRootKv, eventHub }))
+ await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+ t.after(() => new Promise(resolve => server.close(resolve)))
+ const origin = `http://127.0.0.1:${server.address().port}`
+ const post = body => fetch(`${origin}/api/agent/lane/compact`, {
+  method: 'POST',
+  headers: { 'Content-Type': 'application/json', [SESSION_TOKEN_HEADER]: token },
+  body: JSON.stringify({ sessionId, ...body }),
+ })
+ for (const laneId of ['locked-lane', 'unopened-lane']) {
+  const res = await post({ laneId })
+  assert.equal(res.status, 403, JSON.stringify(await res.json()))
+  assert.ok(store.has(`${scriptLineKey(laneId, 'line')}.chunks/0`))
+ }
+ const all = await post({ all: true })
+ const out = await all.json()
+ assert.equal(all.status, 200, JSON.stringify(out))
+ assert.deepEqual(out.lanes.map(lane => [lane.laneId, lane.compactedKeys]), [['allowed', 1]])
+ assert.deepEqual(events, [])
+ const lineKey = scriptLineKey('allowed', 'line')
+ await kvSetChunked(kv, lineKey, `-- ${'y'.repeat(130)}`, 64)
+ const notify = await post({ laneId: 'allowed', notify: true })
+ assert.equal((await notify.json()).compactedKeys, 1)
+ const unchanged = await post({ laneId: 'allowed', notify: true })
+ assert.equal((await unchanged.json()).compactedKeys, 0)
+ assert.deepEqual(events.map(event => [event.action, event.laneId]), [['compact-chunks', 'allowed']])
+ const { stdout } = await promisify(execFile)(process.execPath, [
+  './cc', 'compact-chunks', '--all', '--url', `${origin}/api/data`, '--session', sessionId,
+ ])
+ assert.deepEqual(JSON.parse(stdout).lanes.map(lane => [lane.laneId, lane.compactedKeys]), [['allowed', 0]])
+ assert.equal(events.length, 1)
 })
 
 test('catalog and remote table batches isolate access denials', async () => {

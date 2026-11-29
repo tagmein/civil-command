@@ -1597,6 +1597,10 @@ test('data.mjs & storage.mjs: modeOptions.disk.basePath URL building, switchable
    store = new Map()
    backingByDir.set(basePath, store)
   }
+  if (parsed.pathname === '/api/data/batch' && method === 'POST') {
+   const { keys } = JSON.parse(init.body)
+   return { status: 200, ok: true, json: async () => ({ ok: true, values: keys.map(key => store.get(key) ?? null) }) }
+  }
   if (method === 'GET') {
    if (!store.has(key)) {
     return { status: 404, ok: false, statusText: 'Not Found', text: async () => '' }
@@ -2079,6 +2083,64 @@ test('Per-session permanent data directories: mandatory confirm, computer direct
  finally {
   globalThis.fetch = origFetch
   await fs.rm(tempRoot, { recursive: true, force: true })
+ }
+})
+
+test('session initialization posts to the vault once for disabled or unchanged directories', async t => {
+ for (const disableSessionDirs of [true, false]) {
+  await t.test(disableSessionDirs ? 'directories disabled' : 'unchanged default directory', async t => {
+   const sessionId = 'boot-session'
+   const store = new Map([
+    [sessionMetaKey(sessionId), JSON.stringify({ id: sessionId, activePackageId: DEFAULT_PACKAGE_ID, dataDir: disableSessionDirs ? '/legacy' : null })],
+    ...(disableSessionDirs ? [['lanes', JSON.stringify([{ id: 'legacy-lane', title: 'Legacy lane' }])]] : []),
+   ])
+   const vaultPosts = []
+   const batches = []
+   const gets = []
+   const server = http.createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://localhost')
+    let body = ''
+    for await (const chunk of req) body += chunk
+    const json = out => res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify(out))
+    if (url.pathname === '/api/vault/session' && req.method === 'POST') {
+     vaultPosts.push(JSON.parse(body))
+     return json({ ok: true, sessionId, sessionDirsDisabled: disableSessionDirs, openPackageIds: [DEFAULT_PACKAGE_ID] })
+    }
+    if (url.pathname === '/api/data/batch' && req.method === 'POST') {
+     const { keys } = JSON.parse(body)
+     batches.push(keys)
+     return json({ ok: true, values: keys.map(key => store.get(key) ?? null) })
+    }
+    const key = url.searchParams.get('key')
+    if (req.method === 'POST') {
+     store.set(key, body)
+     return res.writeHead(200).end()
+    }
+    if (req.method === 'DELETE') {
+     store.delete(key)
+     return res.writeHead(200).end()
+    }
+    gets.push(key)
+    return store.has(key) ? res.writeHead(200).end(store.get(key)) : res.writeHead(404).end()
+   })
+   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+   t.after(() => new Promise(resolve => server.close(resolve)))
+   const kv = httpKV({
+    baseUrl: `http://127.0.0.1:${server.address().port}/api/data?mode=disk`,
+    proxyCapabilities: true,
+    switchable: true,
+    disableSessionDirs,
+   })
+   const win = { localStorage: { getItem: key => key === SESSION_STORAGE_KEY ? sessionId : null, setItem() {} } }
+   const state = await initSessionState(kv, win)
+   assert.equal(state.dataDir, null)
+   assert.deepEqual(vaultPosts, [{ sessionId, basePath: null }])
+   assert.deepEqual(state.openPackageIds, [DEFAULT_PACKAGE_ID])
+   assert.ok(batches.some(keys => ['lanes', 'packages#default/meta', 'packages#default/lanes-index'].every(key => keys.includes(key))))
+   assert.ok(!gets.includes('lanes'))
+   assert.equal(store.has('lanes'), false)
+   assert.equal(store.has(packageLaneKey(DEFAULT_PACKAGE_ID, 'legacy-lane')), disableSessionDirs)
+  })
  }
 })
 

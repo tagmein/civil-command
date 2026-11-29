@@ -324,6 +324,7 @@ Usage:
   ./cc session [sessionIdOrName]
   ./cc lanes [--session <idOrName>]
   ./cc lane <laneIdOrTitle> [--session <idOrName>]
+  ./cc compact-chunks (<laneIdOrTitle> | --all) [--session <idOrName>] [--dir <basePath>] [--notify]
   ./cc eval <laneIdOrTitle> [--session <idOrName>] [--apply-exports] [--no-prompt] [--http-get <path>]
   ./cc open-package <packageId> [--passphrase <pass>] [--set-active] [--session <idOrName>]
   ./cc create-lane <title> [line1] [line2...] [--session <idOrName>] [--package <pkgId>]
@@ -357,6 +358,11 @@ Global Flags:
   --session <idOrName>   Target session by ID or name (defaults to most recently updated session)
   --dir <basePath>       Explicit data directory basePath override
   --no-prompt            Disable interactive TTY prompts and return structured JSON only
+
+Compaction:
+  --all                  Compact lanes in accessible packages open in the target session
+  --notify               Notify open browser tabs only for lanes changed by compaction
+  Run compaction when the target lanes are not being edited.
 `)
 }
 
@@ -414,6 +420,31 @@ async function main() {
   const out = await agentGetLane(rootKv, { sessionId, dataDir, laneId: laneQuery })
   console.log(JSON.stringify(out, null, 2))
   if (!out.ok) process.exitCode = 1
+  return
+ }
+
+ if (cmd === 'compact-chunks') {
+  const laneId = positional[1]
+  const all = flags.all === true
+  if (positional.length > 2 || (Object.hasOwn(flags, 'all') && !all) || all === Boolean(laneId)) {
+   throw new Error('Usage: ./cc compact-chunks (<laneIdOrTitle> | --all) [--notify]')
+  }
+  const reqHeaders = { ...headers, 'Content-Type': 'application/json' }
+  if (!Object.keys(reqHeaders).some(key => key.toLowerCase() === SESSION_TOKEN_HEADER.toLowerCase())) {
+   const boot = await rootKv.fetchVaultApi('session', { method: 'POST', basePath: dataDir, body: { basePath: dataDir } })
+   if (!boot.ok || !boot.data?.token) {
+    throw new Error(boot.data?.error || `Could not get a session token (HTTP ${boot.status})`)
+   }
+   reqHeaders[SESSION_TOKEN_HEADER] = boot.data.token
+  }
+  const res = await fetch(`${serverOrigin}/api/agent/lane/compact`, {
+   method: 'POST',
+   headers: reqHeaders,
+   body: JSON.stringify({ laneId, all, sessionId, dataDir, notify: flags.notify === true }),
+  })
+  const out = await res.json()
+  console.log(JSON.stringify(out, null, 2))
+  if (!res.ok || !out.ok) process.exitCode = 1
   return
  }
 
