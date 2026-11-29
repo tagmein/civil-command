@@ -28,6 +28,7 @@ import {
 } from './field.mjs'
 import { attenuateKv, formatDataDirLabel, httpKV, isSessionDirsDisabled, normalizeDataDir } from './data.mjs'
 import { verifyApiSessionToken } from './data-proxy.mjs'
+import { createAgentEventHub, defaultAgentEventHub } from './event-hub.mjs'
 import { hasJsonContentType, isAllowedLocalOrigin } from './http-security.mjs'
 import {
  DEFAULT_PACKAGE_ID,
@@ -97,42 +98,7 @@ const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
 
 export const DEFAULT_AGENT_DATA_URL = 'http://localhost:8080/api/data?mode=disk'
 
-export function createAgentEventHub() {
- const subscribers = new Set()
- let seq = 0
- return {
-  subscribe(listener) {
-   if (typeof listener !== 'function') {
-    return () => {}
-   }
-   subscribers.add(listener)
-   return () => {
-    subscribers.delete(listener)
-   }
-  },
-  emit(event = {}) {
-   const payload = {
-    id: ++seq,
-    timestamp: new Date().toISOString(),
-    ...event,
-   }
-   for (const listener of Array.from(subscribers)) {
-    try {
-     listener(payload)
-    }
-    catch {
-     // ignore subscriber error
-    }
-   }
-   return payload
-  },
-  count() {
-   return subscribers.size
-  },
- }
-}
-
-export const defaultAgentEventHub = createAgentEventHub()
+export { createAgentEventHub, defaultAgentEventHub }
 
 export function resolveAgentRootKv(rootKvOrOptions = null) {
  if (rootKvOrOptions && typeof rootKvOrOptions.get === 'function' && typeof rootKvOrOptions.set === 'function') {
@@ -391,6 +357,23 @@ const EVAL_EXCLUDED_SCOPE_KEYS = new Set([
  'window',
 ])
 
+// Headless lane evaluation never opens its own network path: external fetch goes through the Civil Command
+// network proxy (the HTTP server's network policy in-process, or POST /api/vault/fetch for ./cc and MCP stdio).
+export function createLaneProxyFetch(rootKv, networkPolicy = null) {
+ if (networkPolicy && typeof networkPolicy.authorize === 'function') {
+  return createSafeExternalFetch({ authorize: networkPolicy.authorize })
+ }
+ const proxyFetch = rootKv && typeof rootKv.externalFetch === 'function' ? rootKv.externalFetch : null
+ if (proxyFetch) {
+  return (url, init) => proxyFetch(url, init)
+ }
+ return async () => {
+  const err = new Error('External fetch is disabled: no Civil Command network proxy is available for this evaluation')
+  err.code = 'network-proxy-required'
+  throw err
+ }
+}
+
 export async function agentEvalLane(rootKv, options = {}) {
  const resolved = await agentResolveSessionAndLane(rootKv, options)
  if (!resolved.laneId) {
@@ -413,7 +396,9 @@ export async function agentEvalLane(rootKv, options = {}) {
  const lockedPackagesById = new Map()
  const pendingExports = []
  const changedExportLaneIds = new Set()
- const safeFetch = typeof options.fetch === 'function' ? options.fetch : createSafeExternalFetch()
+ const safeFetch = typeof options.fetch === 'function'
+  ? options.fetch
+  : createLaneProxyFetch(rootKv, options.networkPolicy)
 
  async function evaluateLaneById(targetId, stack = new Set(), isRoot = false) {
   const cleanId = String(targetId || '').trim()
@@ -1977,6 +1962,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
     laneId,
     applyExports: true,
     eventHub,
+    networkPolicy: options.networkPolicy,
     tableChange: {
      tableId: table.id,
      tableName: table.name,
@@ -2020,6 +2006,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
     laneId,
     applyExports: true,
     eventHub,
+    networkPolicy: options.networkPolicy,
     tableChange: {
      tableId: table.id,
      tableName: table.name,
@@ -2054,6 +2041,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
     laneId,
     applyExports: true,
     eventHub,
+    networkPolicy: options.networkPolicy,
     tableChange: {
      tableId: table.id,
      tableName: table.name,
@@ -2767,6 +2755,7 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
    sessionToken: authRes ? authRes.token : '',
   })
  const eventHub = opts.eventHub || defaultAgentEventHub
+ const networkPolicy = opts.networkPolicy || null
 
  // Server-Sent Events stream for real-time browser reload on agent mutations
  if (pathname === '/api/agent/events') {
@@ -2806,10 +2795,10 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
   try {
    const body = await readJsonBody(req)
    if (Array.isArray(body)) {
-    const responses = (await Promise.all(body.map(msg => handleMcpJsonRpc(rootKv, msg, { eventHub })))).filter(Boolean)
+    const responses = (await Promise.all(body.map(msg => handleMcpJsonRpc(rootKv, msg, { eventHub, networkPolicy })))).filter(Boolean)
     return sendJson(res, 200, responses)
    }
-   const rpcRes = await handleMcpJsonRpc(rootKv, body, { eventHub })
+   const rpcRes = await handleMcpJsonRpc(rootKv, body, { eventHub, networkPolicy })
    if (rpcRes === null) {
     res.writeHead(202)
     res.end()
@@ -2897,7 +2886,7 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
     return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
    }
    const body = await readJsonBody(req)
-   const out = await agentEvalLane(rootKv, { ...body, eventHub })
+   const out = await agentEvalLane(rootKv, { ...body, eventHub, networkPolicy })
    return sendJson(res, out.ok ? 200 : (out.accessDenied ? 403 : 400), out)
   }
 
@@ -2909,7 +2898,7 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
     return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
    }
    const body = await readJsonBody(req)
-   const out = await agentMutateLaneScript(rootKv, { ...body, eventHub })
+   const out = await agentMutateLaneScript(rootKv, { ...body, eventHub, networkPolicy })
    return sendJson(res, out.ok ? 200 : (out.accessDenied ? 403 : 400), out)
   }
 
@@ -2921,7 +2910,7 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
     return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
    }
    const body = await readJsonBody(req)
-   const out = await agentMutateLaneTable(rootKv, { ...body, eventHub })
+   const out = await agentMutateLaneTable(rootKv, { ...body, eventHub, networkPolicy })
    return sendJson(res, out.ok ? 200 : (out.accessDenied ? 403 : 400), out)
   }
 
@@ -2933,7 +2922,7 @@ export async function handleAgentApiRequest(req, res, opts = {}) {
     return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
    }
    const body = await readJsonBody(req)
-   const out = await agentMutateLaneInput(rootKv, { ...body, eventHub })
+   const out = await agentMutateLaneInput(rootKv, { ...body, eventHub, networkPolicy })
    return sendJson(res, out.ok ? 200 : (out.accessDenied ? 403 : 400), out)
   }
 

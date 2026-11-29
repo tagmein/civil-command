@@ -238,4 +238,100 @@
 
  $modal
 )
+; to scope.create-network-prompt (
+ -- Creates the network permission prompt (own confirm modal instance): every lane request to an external domain goes through the Civil Command proxy, which asks here before the first read or write to a new domain
+ ; to { host } $argv
+ ; to modal !scope.create $host
+ ; to np [ object { modal $modal } { queue {} } { active null } { listed [ object ] } ]
+
+ ; to np.show-next (
+  -- Shows the next queued permission request (one at a time)
+  [ match
+   { $np.active : null }
+   { [ propertyIs 0 np.queue.length ] : null }
+   { true (
+    ; to req !np.queue.shift
+    ; set $req np.active
+    ; to is-write [ propertyIs write req.access ]
+    ; to what [ ternary $is-write 'send data to' 'read data from' ]
+    ; to limits-note [ match { $req.limitsText : [ ; add ' Size limits: ' [ ; add $req.limitsText '. Change them later with ./cc network limits.' ] ] } { true : '' } ]
+    ; to parts { 'A lane or app wants to ' $what ' ' $req.host ' (' $req.method ' ' $req.url '). Allow this domain for every lane in Civil Command?' $limits-note }
+    !np.modal.open [ object
+     { title [ ternary $is-write 'Allow sending data?' 'Allow reading from the internet?' ] }
+     { message [ !parts.join '' ] }
+     { confirm-label [ ternary $is-write 'Allow reading and writing' 'Allow reading' ] }
+     { on-confirm ( !np.answer $req.requestId allow ) }
+     { on-cancel ( !np.answer $req.requestId deny ) }
+    ]
+    ; set 'lane-modal-action lane-config-btn--save' np.modal.confirm-btn.className
+    -- Network prompts are global interrupts: keep them above fullscreen lanes (z-index 3000)
+    ; set '4000' np.modal.backdrop.style.zIndex
+   ) }
+  ]
+ )
+
+ ; to np.answer (
+  -- Sends the user's decision to the proxy, then moves on to the next queued request
+  ; to { id decision } $argv
+  ; set null np.active
+  ; try ( !decideNetworkPermission $id $decision ) ( null )
+  !np.show-next
+ )
+
+ ; to np.enqueue (
+  -- Queues a { requestId host access method url } permission request unless it is already known
+  ; to { ev } $argv
+  [ match
+   { [ get np.listed $ev.requestId ] : null }
+   { true (
+    ; to np.listed $ev.requestId true
+    !np.queue.push [ object { requestId $ev.requestId } { host $ev.host } { access $ev.access } { method $ev.method } { url $ev.url } { limitsText $ev.limitsText } ]
+    !np.show-next
+   ) }
+  ]
+ )
+
+ ; to np.resolved (
+  -- Another tab or ./cc answered: drop it from the queue and close the prompt if it is showing
+  ; to { ev } $argv
+  ; to keep {}
+  ; each $np.queue (
+   ; to { q } $argv
+   [ match { [ propertyIs $ev.requestId q.requestId ] : null } { true : !keep.push $q } ]
+  )
+  ; set $keep np.queue
+  [ match
+   { $np.active (
+    [ match
+     { [ propertyIs $ev.requestId np.active.requestId ] (
+      ; set null np.active
+      !np.modal.close
+      !np.show-next
+     ) }
+    ]
+   ) }
+  ]
+ )
+
+ ; to np.sync (
+  -- Picks up requests that were already waiting before this tab connected
+  ; try (
+   ; to res !fetchNetworkPolicy
+   [ match
+    { $res.pending ( ; each $res.pending ( ; to { p } $argv , !np.enqueue $p ) ) }
+   ]
+  ) ( null )
+ )
+
+ ; to np.handle-event (
+  ; to { ev } $argv
+  [ match
+   { [ propertyIs 'network-permission-required' ev.type ] : !np.enqueue $ev }
+   { [ propertyIs 'network-permission-resolved' ev.type ] : !np.resolved $ev }
+   { [ propertyIs connected ev.type ] : !np.sync }
+  ]
+ )
+
+ $np
+)
 $scope

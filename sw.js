@@ -66,6 +66,20 @@ self.addEventListener('activate', event => {
  )
 })
 
+// Responses fetched from inside a service worker never trigger the browser's
+// HTTP auth prompt (notably in Firefox), so an expired Basic auth session would
+// leave the user stuck on a bare 401. Unregister so the next page load goes
+// straight to the network, where the browser prompts for credentials; the page
+// re-registers this worker once it loads successfully.
+const AUTH_RELOAD_HTML =
+ '<!doctype html><meta charset="utf-8"><title>Reauthenticating…</title>' +
+ '<script>location.reload()</script>'
+
+const isAuthChallenge = response => Boolean(response) && response.status === 401
+
+const unregisterSelf = () =>
+ Promise.resolve(self.registration && self.registration.unregister()).catch(() => {})
+
 self.addEventListener('fetch', event => {
  const { request } = event
  if (request.method !== 'GET') return
@@ -78,6 +92,12 @@ self.addEventListener('fetch', event => {
   event.respondWith(
    fetch(request)
     .then(response => {
+     if (isAuthChallenge(response)) {
+      return unregisterSelf().then(() => new Response(AUTH_RELOAD_HTML, {
+       status: 200,
+       headers: { 'Content-Type': 'text/html;charset=UTF-8', 'Cache-Control': 'no-store' },
+      }))
+     }
      if (response && response.ok && response.type === 'basic') {
       const copy = response.clone()
       caches.open(CACHE_NAME).then(cache => cache.put('/index.html', copy))
@@ -92,6 +112,10 @@ self.addEventListener('fetch', event => {
  event.respondWith(
   fetch(request)
    .then(response => {
+    if (isAuthChallenge(response)) {
+     // Credentials expired mid-session: drop the worker so later requests can prompt.
+     return unregisterSelf().then(() => response)
+    }
     if (response && response.ok && response.type === 'basic') {
      const copy = response.clone()
      caches.open(CACHE_NAME).then(cache => cache.put(request, copy))

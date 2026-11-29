@@ -36,6 +36,7 @@ export const OUTPUT_RPC_METHODS = Object.freeze([
  'setClockHourFormat',
  'getClockShowSeconds',
  'setClockShowSeconds',
+ 'fetch',
 ])
 
 export const SOURCE_WORKER_RPC_METHODS = Object.freeze([
@@ -209,7 +210,47 @@ function validateRecordList(records) {
  return { ok: true }
 }
 
-export function validateOutputRpcRequest(raw) {
+function sanitizeFetchRequest(rawUrl, rawInit, hostOrigin = '') {
+ const urlCheck = validateSourceFetchUrl(rawUrl, hostOrigin)
+ if (!urlCheck.ok) {
+  return urlCheck
+ }
+ let cleanInit = undefined
+ if (rawInit !== undefined && rawInit !== null) {
+  if (!isPlainRecord(rawInit) || hasForbiddenOwnKeys(rawInit)) {
+   return { ok: false, error: 'fetch options must be a plain object' }
+  }
+  cleanInit = {}
+  if (rawInit.method !== undefined) {
+   if (typeof rawInit.method !== 'string' || rawInit.method.length > 32) {
+    return { ok: false, error: 'fetch method must be a string' }
+   }
+   cleanInit.method = rawInit.method
+  }
+  if (rawInit.headers !== undefined && rawInit.headers !== null) {
+   if (!isPlainRecord(rawInit.headers) || hasForbiddenOwnKeys(rawInit.headers)) {
+    return { ok: false, error: 'fetch headers must be a plain object' }
+   }
+   const cleanHeaders = {}
+   for (const [hk, hv] of Object.entries(rawInit.headers)) {
+    if (hk.length > 256 || typeof hv !== 'string' && typeof hv !== 'number' && typeof hv !== 'boolean') {
+     return { ok: false, error: `Invalid fetch header: ${hk}` }
+    }
+    cleanHeaders[hk] = String(hv)
+   }
+   cleanInit.headers = cleanHeaders
+  }
+  if (rawInit.body !== undefined && rawInit.body !== null) {
+   if (typeof rawInit.body !== 'string' || rawInit.body.length > 4 * 1024 * 1024) {
+    return { ok: false, error: 'fetch body must be a string (<= 4 MiB)' }
+   }
+   cleanInit.body = rawInit.body
+  }
+ }
+ return { ok: true, url: urlCheck.url, init: cleanInit }
+}
+
+export function validateOutputRpcRequest(raw, options = {}) {
  if (!isPlainRecord(raw) || hasForbiddenOwnKeys(raw)) {
   return { ok: false, error: 'RPC message must be a plain object' }
  }
@@ -374,12 +415,23 @@ export function validateOutputRpcRequest(raw) {
    return { ok: true, requestId: raw.requestId, frameId: raw.frameId, method, args: [args[0]] }
   }
 
+  case 'fetch': {
+   if (args.length < 1 || args.length > 2) {
+    return { ok: false, error: 'fetch expects (url, init?)' }
+   }
+   const fetchCheck = sanitizeFetchRequest(args[0], args[1], options && options.hostOrigin)
+   if (!fetchCheck.ok) {
+    return fetchCheck
+   }
+   return { ok: true, requestId: raw.requestId, frameId: raw.frameId, method, args: [fetchCheck.url, fetchCheck.init] }
+  }
+
   default:
    return { ok: false, error: `Disallowed output RPC method: ${method}` }
  }
 }
 
-export function validateOutputFrameMessage(raw, expectedFrameId) {
+export function validateOutputFrameMessage(raw, expectedFrameId, options = {}) {
  if (!isPlainRecord(raw) || hasForbiddenOwnKeys(raw)) {
   return { ok: false, error: 'Frame message must be a plain object' }
  }
@@ -393,7 +445,7 @@ export function validateOutputFrameMessage(raw, expectedFrameId) {
   return { ok: false, error: 'Missing frame message type' }
  }
  if (raw.type === 'rpc-request') {
-  return validateOutputRpcRequest(raw)
+  return validateOutputRpcRequest(raw, options)
  }
  if (raw.type === 'ready') {
   return { ok: true, type: 'ready', frameId: raw.frameId }
@@ -902,48 +954,16 @@ export function validateSourceWorkerRpcRequest(raw, options = {}) {
   }
 
   case 'fetch': {
-   const urlCheck = validateSourceFetchUrl(params.url, options.hostOrigin)
-   if (!urlCheck.ok) {
-    return urlCheck
-   }
-   let cleanInit = undefined
-   if (params.init !== undefined && params.init !== null) {
-    if (!isPlainRecord(params.init) || hasForbiddenOwnKeys(params.init)) {
-     return { ok: false, error: 'fetch options must be a plain object' }
-    }
-    cleanInit = {}
-    if (params.init.method !== undefined) {
-     if (typeof params.init.method !== 'string' || params.init.method.length > 32) {
-      return { ok: false, error: 'fetch method must be a string' }
-     }
-     cleanInit.method = params.init.method
-    }
-    if (params.init.headers !== undefined && params.init.headers !== null) {
-     if (!isPlainRecord(params.init.headers) || hasForbiddenOwnKeys(params.init.headers)) {
-      return { ok: false, error: 'fetch headers must be a plain object' }
-     }
-     const cleanHeaders = {}
-     for (const [hk, hv] of Object.entries(params.init.headers)) {
-      if (hk.length > 256 || typeof hv !== 'string' && typeof hv !== 'number' && typeof hv !== 'boolean') {
-       return { ok: false, error: `Invalid fetch header: ${hk}` }
-      }
-      cleanHeaders[hk] = String(hv)
-     }
-     cleanInit.headers = cleanHeaders
-    }
-    if (params.init.body !== undefined && params.init.body !== null) {
-     if (typeof params.init.body !== 'string' || params.init.body.length > 4 * 1024 * 1024) {
-      return { ok: false, error: 'fetch body must be a string (<= 4 MiB)' }
-     }
-     cleanInit.body = params.init.body
-    }
+   const fetchCheck = sanitizeFetchRequest(params.url, params.init, options.hostOrigin)
+   if (!fetchCheck.ok) {
+    return fetchCheck
    }
    return {
     ok: true,
     runId: raw.runId,
     requestId: raw.requestId,
     method: raw.method,
-    params: { url: urlCheck.url, init: cleanInit },
+    params: { url: fetchCheck.url, init: fetchCheck.init },
     lineContext,
    }
   }
@@ -1547,12 +1567,16 @@ export function createSafeExternalFetch(options = {}) {
   ? Math.trunc(Number(options.timeoutMs))
   : DEFAULT_SOURCE_WORKER_TIMEOUT_MS
  const defaultHostOrigin = typeof (options && options.hostOrigin) === 'string' ? options.hostOrigin : ''
+ const authorizeRequest = options && typeof options.authorize === 'function' ? options.authorize : null
 
  return async function safeExternalFetch(rawUrl, init = {}) {
   if (!isNodeRuntime) {
    const check = validateSourceFetchUrl(String(rawUrl ?? ''), defaultHostOrigin, { blockPrivateNetworks: true })
    if (!check.ok) {
     throw new Error(check.error)
+   }
+   if (authorizeRequest) {
+    await authorizeRequest({ url: check.url, method: init && typeof init.method === 'string' ? init.method : 'GET', hop: 0 })
    }
    if (typeof globalThis.fetch !== 'function') {
     throw new Error('fetch is not available')
@@ -1587,6 +1611,15 @@ export function createSafeExternalFetch(options = {}) {
    if (!check.ok) {
     throw new Error(check.error)
    }
+   const hopRequestBytes = currentBody !== undefined && currentMethod !== 'GET' && currentMethod !== 'HEAD'
+    ? new TextEncoder().encode(currentBody).byteLength
+    : 0
+   const hopGrant = authorizeRequest
+    ? await authorizeRequest({ url: check.url, method: currentMethod, hop, requestBytes: hopRequestBytes })
+    : null
+   const hopMaxResponseBytes = hopGrant && Number.isInteger(hopGrant.maxResponseBytes) && hopGrant.maxResponseBytes > 0
+    ? Math.min(maxResponseBytes, hopGrant.maxResponseBytes)
+    : maxResponseBytes
    const parsed = new URL(check.url)
    const bareHost = parsed.hostname.startsWith('[') && parsed.hostname.endsWith(']')
     ? parsed.hostname.slice(1, -1)
@@ -1677,6 +1710,23 @@ export function createSafeExternalFetch(options = {}) {
       }
       return
      }
+     const overLimit = actual => {
+      const err = new Error(`External fetch response from ${parsed.host} exceeded the ${hopMaxResponseBytes} byte response limit for this domain`)
+      err.code = 'network-limit-exceeded'
+      err.host = parsed.host
+      err.limit = 'response'
+      err.max = hopMaxResponseBytes
+      err.actual = actual
+      return err
+     }
+     const declaredLength = Number(res.headers && res.headers['content-length'])
+     if (Number.isFinite(declaredLength) && declaredLength > hopMaxResponseBytes) {
+      settled = true
+      res.resume()
+      req.destroy()
+      reject(overLimit(declaredLength))
+      return
+     }
      const chunks = []
      let totalBytes = 0
      res.on('data', chunk => {
@@ -1685,10 +1735,10 @@ export function createSafeExternalFetch(options = {}) {
       }
       const view = chunk instanceof Uint8Array ? chunk : new TextEncoder().encode(String(chunk))
       totalBytes += view.byteLength
-      if (totalBytes > maxResponseBytes) {
+      if (totalBytes > hopMaxResponseBytes) {
        settled = true
        req.destroy()
-       reject(new Error(`External fetch response exceeded maximum size (${maxResponseBytes} bytes)`))
+       reject(overLimit(totalBytes))
        return
       }
       chunks.push(view)
@@ -1814,7 +1864,13 @@ export function createSafeExternalFetch(options = {}) {
 
 function getDefaultNodeSafeFetch() {
  if (!defaultNodeSafeFetchInstance) {
-  defaultNodeSafeFetchInstance = createSafeExternalFetch()
+  defaultNodeSafeFetchInstance = createSafeExternalFetch({
+   authorize() {
+    const err = new Error('External fetch is disabled: no Civil Command network proxy or allowlist is configured for this runtime')
+    err.code = 'network-proxy-required'
+    throw err
+   },
+  })
  }
  return defaultNodeSafeFetchInstance
 }
@@ -2318,11 +2374,9 @@ async function dispatchSourceWorkerRpc(validated, context) {
     ? hostFetch
     : (initialState && typeof initialState.fetch === 'function'
      ? initialState.fetch
-     : (isNodeRuntime
-      ? getDefaultNodeSafeFetch()
-      : (typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null)))
+     : (isNodeRuntime ? getDefaultNodeSafeFetch() : null))
    if (!fetchImpl) {
-    throw new Error('fetch is not available')
+    throw new Error('fetch is not available: no Civil Command network proxy is configured for this runtime')
    }
    const safeInit = {
     ...(params.init || {}),
@@ -2993,6 +3047,32 @@ function buildIframeClientBootstrapSource(frameId) {
   const method = RPC_METHODS[i]
   extraEnv[method] = (...args) => callRpc(method, args)
  }
+ // fetch never touches the network from this opaque-origin frame (CSP connect-src 'none'):
+ // every request is relayed to the Civil Command proxy via the host, which enforces the network allowlist.
+ extraEnv.fetch = async (url, init) => {
+  const res = await callRpc('fetch', init === undefined ? [url] : [url, init])
+  const bodyText = res && typeof res.bodyText === 'string' ? res.bodyText : ''
+  const headersMap = res && res.headers && typeof res.headers === 'object' ? res.headers : {}
+  return {
+   ok: Boolean(res && res.ok),
+   status: Number.isInteger(res && res.status) ? res.status : 200,
+   statusText: res && typeof res.statusText === 'string' ? res.statusText : '',
+   url: res && typeof res.url === 'string' ? res.url : String(url),
+   headers: {
+    ...headersMap,
+    get(name) {
+     const key = String(name ?? '').toLowerCase()
+     return Object.prototype.hasOwnProperty.call(headersMap, key) ? headersMap[key] : null
+    },
+   },
+   async text() {
+    return bodyText
+   },
+   async json() {
+    return JSON.parse(bodyText)
+   },
+  }
+ }
 
  const applyScrollbarTheme = theme => {
   if (!theme || typeof theme !== 'object' || !document.documentElement || !document.documentElement.style) {
@@ -3590,7 +3670,7 @@ export function createSandboxedOutputHost(options = {}) {
   if (ev.source !== currentIframe.contentWindow) {
    return
   }
-  const validated = validateOutputFrameMessage(ev.data, currentFrameId)
+  const validated = validateOutputFrameMessage(ev.data, currentFrameId, { hostOrigin: resolveHostOrigin() })
   if (!validated.ok) {
    if (ev.data && isPlainRecord(ev.data) && ev.data.type === 'rpc-request' && Number.isInteger(ev.data.requestId)) {
     postToActiveFrame({

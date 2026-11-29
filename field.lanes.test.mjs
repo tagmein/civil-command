@@ -3099,6 +3099,22 @@ test('PWA manifest, Civil icon assets, index.html metadata, server MIME types, a
  const offlineNavRes = await navPromise
  assert.equal(offlineNavRes.body, 'cached:/index.html')
 
+ // Expired Basic auth (401) on navigation unregisters the worker and reloads so the browser can prompt
+ let unregistered = 0
+ mockSelf.registration = { unregister() { unregistered++; return Promise.resolve(true) } }
+ const priorFetchImpl = swFetchImpl
+ swFetchImpl = async () => ({ ok: false, status: 401, type: 'basic' })
+ let authNavPromise = null
+ swListeners.fetch({
+  request: { method: 'GET', url: 'http://localhost:8080/lane-1;data', mode: 'navigate' },
+  respondWith(p) { authNavPromise = p },
+ })
+ const authNavRes = await authNavPromise
+ assert.equal(unregistered, 1)
+ assert.equal(authNavRes.status, 200)
+ assert.match(await authNavRes.text(), /location\.reload\(\)/)
+ swFetchImpl = priorFetchImpl
+
  // Online static asset fetch updates cache and returns live response
  swFetchImpl = async req => ({
   ok: true,

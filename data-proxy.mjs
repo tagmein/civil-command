@@ -26,6 +26,8 @@ import {
  createSafeExternalFetch,
  validateSourceFetchUrl,
 } from './sandbox.mjs'
+import { defaultAgentEventHub } from './event-hub.mjs'
+import { createNetworkPolicy } from './network-policy.mjs'
 import {
  DEFAULT_PACKAGE_ID,
  bindSecretStoreToKv,
@@ -371,9 +373,18 @@ export function createDataProxyHandler(options = {}) {
  const rawBackendBaseUrl = options.backendBaseUrl || (sessionDirsDisabled ? 'http://127.0.0.1:3333/' : 'http://127.0.0.1:3333/?mode=disk')
  const backendBaseUrl = sessionDirsDisabled ? stripDiskModeQueryParams(rawBackendBaseUrl) : rawBackendBaseUrl
  const secretStore = options.secretStore || createServerSecretStore()
+ const envPromptTimeoutMs = Number(process.env.CC_NETWORK_PROMPT_TIMEOUT_MS)
+ const networkPolicy = options.networkPolicy || createNetworkPolicy({
+  store: secretStore,
+  eventHub: options.eventHub || defaultAgentEventHub,
+  limits: options.networkLimits,
+  ...(Number.isFinite(options.networkPromptTimeoutMs)
+   ? { promptTimeoutMs: options.networkPromptTimeoutMs }
+   : (Number.isFinite(envPromptTimeoutMs) && envPromptTimeoutMs >= 0 ? { promptTimeoutMs: envPromptTimeoutMs } : {})),
+ })
  const safeExternalFetch = typeof options.externalFetch === 'function'
   ? options.externalFetch
-  : createSafeExternalFetch()
+  : createSafeExternalFetch({ authorize: networkPolicy.authorize })
  if (options.setAsDefaultStore !== false) {
   setDefaultServerSecretStore(secretStore)
  }
@@ -432,6 +443,19 @@ export function createDataProxyHandler(options = {}) {
    safeInit.body = typeof body.body === 'string' ? body.body : JSON.stringify(body.body)
   }
 
+  let grantLimits = null
+  try {
+   grantLimits = await networkPolicy.authorize({
+    url: urlCheck.url,
+    method: rawMethod,
+    source: 'proxy',
+    requestBytes: typeof safeInit.body === 'string' ? Buffer.byteLength(safeInit.body) : 0,
+   })
+  }
+  catch (err) {
+   return networkPermissionFailure(err)
+  }
+
   try {
    const resp = await safeExternalFetch(urlCheck.url, safeInit)
    if (!resp || typeof resp !== 'object') {
@@ -443,6 +467,13 @@ export function createDataProxyHandler(options = {}) {
    }
    else if (typeof resp.json === 'function') {
     bodyText = JSON.stringify(await resp.json())
+   }
+   const responseBytes = Buffer.byteLength(bodyText)
+   if (grantLimits && Number.isInteger(grantLimits.maxResponseBytes) && responseBytes > grantLimits.maxResponseBytes) {
+    return networkPermissionFailure(Object.assign(
+     new Error(`External fetch response from ${grantLimits.host} (${responseBytes} bytes) exceeded the ${grantLimits.maxResponseBytes} byte response limit for this domain`),
+     { code: 'network-limit-exceeded', host: grantLimits.host, limit: 'response', max: grantLimits.maxResponseBytes, actual: responseBytes }
+    ))
    }
    const outHeaders = {}
    if (resp.headers && typeof resp.headers.forEach === 'function') {
@@ -471,10 +502,51 @@ export function createDataProxyHandler(options = {}) {
    }
   }
   catch (err) {
+   if (err && (err.code === 'network-permission-required' || err.code === 'network-limit-exceeded')) {
+    return networkPermissionFailure(err)
+   }
    const msg = err && err.message ? err.message : String(err || 'External fetch failed')
    const status = /blocked|private|loopback|localhost|protocol|invalid/i.test(msg) ? 403 : 502
    return { status, payload: { ok: false, error: msg } }
   }
+ }
+
+ function networkPermissionFailure(err) {
+  if (err && err.code === 'network-limit-exceeded') {
+   return {
+    status: 413,
+    payload: {
+     ok: false,
+     error: err.message || 'Network size limit exceeded',
+     code: 'network-limit-exceeded',
+     host: err.host || '',
+     limit: err.limit === 'response' ? 'response' : 'request',
+     max: Number.isFinite(err.max) ? err.max : 0,
+     actual: Number.isFinite(err.actual) ? err.actual : null,
+    },
+   }
+  }
+  return {
+   status: 403,
+   payload: {
+    ok: false,
+    error: err && err.message ? err.message : 'Network access is not allowed',
+    code: 'network-permission-required',
+    host: err && err.host ? err.host : '',
+    access: err && err.access ? err.access : 'read',
+   },
+  }
+ }
+
+ function resolveNetworkAdminAuth(req) {
+  const auth = resolveRawTokenAuth(extractRequestToken(req), null, true, true)
+  if (!auth.ok) {
+   return auth
+  }
+  if (Array.isArray(auth.claims && auth.claims.lanes)) {
+   return { ok: false, status: 403, error: 'Lane capability tokens cannot manage network permissions' }
+  }
+  return auth
  }
 
  async function isPassphraseProtectedPkg(sessionKv, basePath, packageId) {
@@ -1073,6 +1145,48 @@ export function createDataProxyHandler(options = {}) {
      { type: 'secret', secretId: cleanSecretId, secretSet: true }
     )
     return sendJson(res, 200, { ok: true, value })
+   }
+
+   if (pathname === '/api/vault/network' || pathname.startsWith('/api/vault/network/')) {
+    const authCtx = resolveNetworkAdminAuth(req)
+    if (!authCtx.ok) {
+     const extraHeaders = authCtx.needsBootstrap
+      ? { [TOKEN_BOOTSTRAP_HEADER]: '/api/vault/session' }
+      : null
+     return sendJson(res, authCtx.status, { ok: false, error: authCtx.error }, extraHeaders)
+    }
+    if (pathname === '/api/vault/network' && method === 'GET') {
+     return sendJson(res, 200, { ok: true, grants: networkPolicy.list(), pending: networkPolicy.listPending() })
+    }
+    if (method !== 'POST') {
+     return sendJson(res, 405, { ok: false, error: 'Method not allowed' })
+    }
+    if (!hasJsonContentType(req)) {
+     return sendJson(res, 415, { ok: false, error: 'Content-Type must be application/json' })
+    }
+    const body = await readJsonBody(req)
+    if (pathname === '/api/vault/network/decision') {
+     const out = networkPolicy.decide(body.requestId, body.decision)
+     return sendJson(res, out.ok ? 200 : 404, out)
+    }
+    if (pathname === '/api/vault/network/allow') {
+     const out = networkPolicy.allow(body.host, {
+      read: body.read !== false,
+      write: body.write === true,
+      maxRequestBytes: body.maxRequestBytes,
+      maxResponseBytes: body.maxResponseBytes,
+     })
+     return sendJson(res, out.ok ? 200 : 400, { ...out, grants: out.ok ? networkPolicy.list() : undefined })
+    }
+    if (pathname === '/api/vault/network/limits') {
+     const out = networkPolicy.setLimits(body.host, { maxRequestBytes: body.maxRequestBytes, maxResponseBytes: body.maxResponseBytes })
+     return sendJson(res, out.ok ? 200 : 400, { ...out, grants: out.ok ? networkPolicy.list() : undefined })
+    }
+    if (pathname === '/api/vault/network/revoke') {
+     const out = networkPolicy.revoke(body.host)
+     return sendJson(res, out.ok ? 200 : 400, { ...out, grants: out.ok ? networkPolicy.list() : undefined })
+    }
+    return sendJson(res, 404, { ok: false, error: `Unknown vault endpoint: ${pathname}` })
    }
 
    if (pathname === '/api/vault/fetch' && method === 'POST') {
@@ -1890,6 +2004,7 @@ export function createDataProxyHandler(options = {}) {
  return {
   secretStore,
   backendRootKv,
+  networkPolicy,
   sessionDirsDisabled: Boolean(sessionDirsDisabled),
   createAuthorizedRootKv,
   handleDataProxyRequest,

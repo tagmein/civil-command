@@ -389,7 +389,8 @@ test('validateOutputRpcRequest & validateOutputFrameMessage enforce strict allow
   fieldModuleSource: "const dangerous = '</script><script>window.pwned=1</script>'",
  })
  assert.ok(!srcdoc.includes('</script><script>'), 'srcdoc must escape embedded </script sequences')
- assert.equal(OUTPUT_RPC_METHODS.length, 13)
+ assert.equal(OUTPUT_RPC_METHODS.length, 14)
+ assert.ok(OUTPUT_RPC_METHODS.includes('fetch'))
 })
 
 test('Browser Lane Output <iframe sandbox="allow-scripts"> blocks parent DOM, localStorage, cookies, /api/*, load, and spoofed RPC origins', async () => {
@@ -1026,7 +1027,8 @@ test('Cross-realm wire graph codec, cross-lane will imports, simulateLaneRequest
    createIdleTracker,
    createSandboxedOutputHost,
    createSourceWorkerRunner: opts => createSourceWorkerRunner({ ...opts, timeoutMs: 60 }),
-   data: makeKv(),
+   // proxy-backed data client: lane fetch goes through data.externalFetch (the Civil Command network proxy)
+   data: Object.assign(makeKv(), { isProxyBacked: true, externalFetch: (url, init) => mockWindow.fetch(url, init) }),
    defaultValueForType,
    document: mockDocument,
    formatImportLine,
@@ -3189,7 +3191,14 @@ test('data-proxy sends text/plain Content-Type to civil-memory, httpKV proactive
   })
   assert.equal(laneDeployDenied.status, 403)
 
-  // 3. externalFetch proxies external HTTPS requests through /api/vault/fetch (avoiding browser CORS)
+  // 3. externalFetch proxies external HTTPS requests through /api/vault/fetch (avoiding browser CORS),
+  // but only for domains on the Civil Command network allowlist (fail closed with no browser to prompt)
+  await assert.rejects(
+   () => client.externalFetch('https://data.nateferrero.com/beacon/balance'),
+   err => err.code === 'network-permission-required' && err.host === 'data.nateferrero.com' && err.access === 'read'
+  )
+  assert.equal(externalCalls.length, 0)
+  assert.equal(proxy.networkPolicy.allow('data.nateferrero.com').ok, true)
   const extResp = await client.externalFetch('https://data.nateferrero.com/beacon/balance')
   assert.equal(extResp.ok, true)
   assert.equal(extResp.status, 200)

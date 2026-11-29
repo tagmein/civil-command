@@ -7,8 +7,10 @@ import os from 'node:os'
 import path from 'node:path'
 import {
  createFsDir,
+ decideNetworkPermission,
  fetchFsList,
  fetchFsRoots,
+ fetchNetworkPolicy,
 } from './data.mjs'
 import {
  LANE_CRON_INTERVAL_MS,
@@ -677,10 +679,12 @@ async function createAppIntegrationHarness() {
    createSandboxedOutputHost,
    createSourceWorkerRunner,
    data: tabData,
+   decideNetworkPermission,
    defaultValueForType,
    document: mockDocument,
    fetchFsList,
    fetchFsRoots,
+   fetchNetworkPolicy,
    formatAgentContext,
    formatAgentPrompt,
    formatImportLine,

@@ -901,7 +901,9 @@ export function httpKV({
 
  const externalFetch = async (rawUrl, init = {}) => {
   if (!isProxyBacked) {
-   return fetch(rawUrl, init)
+   const err = new Error('External fetch requires the Civil Command network proxy (POST /api/vault/fetch); this data client is not proxy-backed')
+   err.code = 'network-proxy-required'
+   throw err
   }
   if (!tokenStore.vaultUnavailable && !getSessionToken(effectiveDir())) {
    await bootstrapPathToken(effectiveDir())
@@ -944,7 +946,18 @@ export function httpKV({
   }
   if (!res || !res.ok || !res.data || !res.data.response) {
    const errMsg = res && res.data && res.data.error ? res.data.error : `HTTP ${(res && res.status) || 502}: External fetch failed`
-   throw new Error(errMsg)
+   const fetchErr = new Error(errMsg)
+   if (res && res.data && res.data.code) {
+    fetchErr.code = String(res.data.code)
+    fetchErr.host = typeof res.data.host === 'string' ? res.data.host : ''
+    fetchErr.access = typeof res.data.access === 'string' ? res.data.access : 'read'
+    if (res.data.code === 'network-limit-exceeded') {
+     fetchErr.limit = res.data.limit === 'response' ? 'response' : 'request'
+     fetchErr.max = Number.isFinite(res.data.max) ? res.data.max : 0
+     fetchErr.actual = Number.isFinite(res.data.actual) ? res.data.actual : null
+    }
+   }
+   throw fetchErr
   }
   const r = res.data.response
   const respHeaders = typeof Headers === 'function' ? new Headers(r.headers || {}) : (r.headers || {})
@@ -1683,3 +1696,37 @@ export function subscribeAgentEvents(onEvent, win = globalThis) {
  }
 }
 
+
+// Network permission API (/api/vault/network/*): the Civil Command network proxy's allowlist and pending prompts.
+// `client` defaults to the browser data client; ./cc passes its httpKV root client.
+export async function callNetworkApi(client, subpath, method = 'GET', body = undefined) {
+ const target = client && typeof client.fetchVaultApi === 'function' ? client : data
+ const curTok = typeof target.getSessionToken === 'function' ? target.getSessionToken() : ''
+ if (!curTok) {
+  await target.fetchVaultApi('session', { method: 'POST', body: {} })
+ }
+ const res = await target.fetchVaultApi(subpath, method === 'GET' ? { method: 'GET' } : { method, body: body || {} })
+ const payload = res && res.data && typeof res.data === 'object' ? res.data : {}
+ return { ...payload, ok: Boolean(res && res.ok && payload.ok !== false), status: res ? res.status : 0 }
+}
+
+export function fetchNetworkPolicy(client = null) {
+ return callNetworkApi(client, 'network', 'GET')
+}
+
+export function decideNetworkPermission(requestId, decision, client = null) {
+ return callNetworkApi(client, 'network/decision', 'POST', { requestId, decision })
+}
+
+// maxRequestBytes / maxResponseBytes: omit to keep the host's current limits, pass 'default' (or null) to reset, or a size like 524288 / '512kb' / '2mb'
+export function allowNetworkHost(host, { write = false, maxRequestBytes, maxResponseBytes } = {}, client = null) {
+ return callNetworkApi(client, 'network/allow', 'POST', { host, read: true, write: Boolean(write), maxRequestBytes, maxResponseBytes })
+}
+
+export function setNetworkLimits(host, { maxRequestBytes, maxResponseBytes } = {}, client = null) {
+ return callNetworkApi(client, 'network/limits', 'POST', { host, maxRequestBytes, maxResponseBytes })
+}
+
+export function revokeNetworkHost(host, client = null) {
+ return callNetworkApi(client, 'network/revoke', 'POST', { host })
+}

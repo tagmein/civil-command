@@ -148,6 +148,7 @@
 ; set $lane-modal scope.lane-modal
 ; to confirm-modal !confirm-modal-mod.create $scope
 ; set $confirm-modal scope.confirm-modal
+; to network-prompt !confirm-modal-mod.create-network-prompt $scope
 ; to row-picker-modal !row-picker-modal-mod.create $scope
 ; set $row-picker-modal scope.row-picker-modal
 ; to session-modal !lane-session-modal-mod.create $scope
@@ -4298,7 +4299,7 @@
   { JSON $window.JSON }
   { Date $window.Date }
   { Array $window.Array }
-  { fetch ( ; to { u o } $argv, [ match { [ and { $data.isProxyBacked } { $data.externalFetch } ] : !data.externalFetch $u $o } { $window.fetch : !window.fetch $u $o } { true : null } ] ) }
+  { fetch ( ; to { u o } $argv, !data.externalFetch $u $o ) }
   { respond [ match { $createResponseHelper : !createResponseHelper } { true : null } ] }
   { exportLaneLine $export-lane-fn }
   { setLaneLine $export-lane-fn }
@@ -6989,15 +6990,11 @@
    ; to use-proxy-fetch [ ternary [ and { $data.isProxyBacked } { $data.externalFetch } ] true false ]
    ; to can-fetch [ match
     { $use-proxy-fetch : true }
-    { $window.fetch : true }
     { true : false }
    ]
    ; condition { and { propertyIs true need-direct-fetch } { propertyIs true can-fetch } } (
     ; try (
-     ; to res [ match
-      { $use-proxy-fetch : !data.externalFetch $target-url }
-      { true : !window.fetch $target-url }
-     ]
+     ; to res !data.externalFetch $target-url
      [ match
       { $res.ok (
        ; to txt !res.text
@@ -7262,6 +7259,9 @@
    ; to ev-type $ev.type
    ; to target-id $ev.laneId
    [ match
+    { [ propertyIs 'network-permission-required' ev-type ] : !network-prompt.handle-event $ev }
+    { [ propertyIs 'network-permission-resolved' ev-type ] : !network-prompt.handle-event $ev }
+    { [ propertyIs connected ev-type ] : !network-prompt.handle-event $ev }
     { [ propertyIs 'lane-story-added' ev-type ] (
      [ match
       { $target-id (

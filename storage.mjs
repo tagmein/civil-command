@@ -5472,6 +5472,21 @@ export function createServerSecretStore(options = {}) {
  let canAdoptLegacyKey = !envMaster && !providedMaster
  const packageVerifiers = new Map()
  const revokedGrants = new Map()
+ const networkGrants = new Map()
+
+ if (initialSnapshot && initialSnapshot.networkGrants && typeof initialSnapshot.networkGrants === 'object') {
+  for (const [host, grant] of Object.entries(initialSnapshot.networkGrants)) {
+   if (grant && typeof grant === 'object' && (grant.read === true || grant.write === true)) {
+    networkGrants.set(host, {
+     read: true,
+     write: grant.write === true,
+     grantedAt: Number.isFinite(Number(grant.grantedAt)) ? Math.trunc(Number(grant.grantedAt)) : 0,
+     maxRequestBytes: Number.isInteger(grant.maxRequestBytes) && grant.maxRequestBytes > 0 ? grant.maxRequestBytes : null,
+     maxResponseBytes: Number.isInteger(grant.maxResponseBytes) && grant.maxResponseBytes > 0 ? grant.maxResponseBytes : null,
+    })
+   }
+  }
+ }
 
  if (initialSnapshot && initialSnapshot.packageVerifiers && typeof initialSnapshot.packageVerifiers === 'object') {
   for (const [k, v] of Object.entries(initialSnapshot.packageVerifiers)) {
@@ -5497,6 +5512,7 @@ export function createServerSecretStore(options = {}) {
   masterKeyHex,
   packageVerifiers: Object.fromEntries(packageVerifiers.entries()),
   revokedGrants: Object.fromEntries(revokedGrants.entries()),
+  networkGrants: Object.fromEntries(networkGrants.entries()),
  })
 
  const persistNow = () => {
@@ -5572,6 +5588,35 @@ export function createServerSecretStore(options = {}) {
    return false
   }
   return Number(tokenIatMs) <= revokedAt
+ }
+ store.listNetworkGrants = () => Array.from(networkGrants.entries())
+  .map(([host, grant]) => ({ host, ...grant }))
+  .sort((a, b) => a.host.localeCompare(b.host))
+ store.getNetworkGrant = host => {
+  const grant = networkGrants.get(String(host || ''))
+  return grant ? { ...grant } : null
+ }
+ store.setNetworkGrant = (host, grant) => {
+  const cleanHost = String(host || '').trim().toLowerCase()
+  if (!cleanHost || !grant || typeof grant !== 'object' || (grant.read !== true && grant.write !== true)) {
+   return false
+  }
+  networkGrants.set(cleanHost, {
+   read: true,
+   write: grant.write === true,
+   grantedAt: Date.now(),
+   maxRequestBytes: Number.isInteger(grant.maxRequestBytes) && grant.maxRequestBytes > 0 ? grant.maxRequestBytes : null,
+   maxResponseBytes: Number.isInteger(grant.maxResponseBytes) && grant.maxResponseBytes > 0 ? grant.maxResponseBytes : null,
+  })
+  persistNow()
+  return true
+ }
+ store.removeNetworkGrant = host => {
+  const removed = networkGrants.delete(String(host || '').trim().toLowerCase())
+  if (removed) {
+   persistNow()
+  }
+  return removed
  }
  store.exportSnapshot = buildSnapshot
  return Object.freeze(store)

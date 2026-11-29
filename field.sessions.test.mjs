@@ -3193,7 +3193,8 @@ test('Secret inputs (set once, cannot reveal, AES-256-GCM encrypted on disk, run
    ...DATA_RUNTIME_ENV,
    console: { log() {} },
    createIdleTracker,
-   data: rootKv,
+   // proxy-backed data client: lane fetch goes through data.externalFetch (the Civil Command network proxy); mockWindow.fetch stands in for the network
+   data: Object.assign(rootKv, { isProxyBacked: true, externalFetch: (url, init) => mockWindow.fetch(url, init) }),
    defaultValueForType,
    document: mockDocument,
    formatImportLine,

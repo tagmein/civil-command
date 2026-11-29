@@ -694,6 +694,7 @@ export async function simulateLaneRequest({
  laneId = 'lane',
  laneData = null,
  importLaneFn = null,
+ fetchFn = null,
  req = {},
  cachedState = null,
  cors = true,
@@ -715,7 +716,13 @@ export async function simulateLaneRequest({
    JSON,
    Date,
    Array,
-   fetch: (...args) => (typeof globalThis.fetch === 'function' ? globalThis.fetch(...args) : null),
+   fetch: typeof fetchFn === 'function'
+    ? fetchFn
+    : async () => {
+     const err = new Error('External fetch is disabled: lane HTTP simulation has no Civil Command network proxy')
+     err.code = 'network-proxy-required'
+     throw err
+    },
    importLane: typeof importLaneFn === 'function' ? importLaneFn : () => undefined,
    respond: createResponseHelper(),
    ...(reqForRun ? { req: reqForRun } : {}),

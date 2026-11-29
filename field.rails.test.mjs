@@ -1124,7 +1124,8 @@ test('Top-rail wrench preferences dropdown: create seeded lane, pick existing la
    ...DATA_RUNTIME_ENV,
    console: { log() {} },
    createIdleTracker,
-   data: createMockKV(),
+   // proxy-backed data client: chip/table fetches go through data.externalFetch (the Civil Command network proxy); mockWindow.fetch stands in for the network
+   data: Object.assign(createMockKV(), { isProxyBacked: true, externalFetch: (url, init) => mockWindow.fetch(url, init) }),
    defaultValueForType,
    document: mockDocument,
    formatImportLine,

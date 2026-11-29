@@ -426,6 +426,25 @@
   ]
  )
 
+ ; to output-fetch (
+  -- Relays a View fetch(url, init?) through the Civil Command network proxy (allowlist + permission prompt); the sandboxed frame has no network access of its own
+  ; to { url init } $argv
+  ; to resp !data.externalFetch $url $init
+  ; to body !resp.text
+  ; to hdrs [ match
+   { $resp.headers.entries : !window.Object.fromEntries [ !resp.headers.entries ] }
+   { true : [ object ] }
+  ]
+  [ object
+   { ok [ ternary $resp.ok true false ] }
+   { status $resp.status }
+   { statusText [ match { $resp.statusText : $resp.statusText } { true : '' } ] }
+   { url [ match { $resp.url : $resp.url } { true : $url } ] }
+   { headers $hdrs }
+   { bodyText $body }
+  ]
+ )
+
  ; to extra-env [ object
   { syncTable $output-sync-table }
   { readTable $output-read-table }
@@ -440,6 +459,7 @@
   { setClockHourFormat $output-set-clock-hour-format }
   { getClockShowSeconds $output-get-clock-show-seconds }
   { setClockShowSeconds $output-set-clock-show-seconds }
+  { fetch $output-fetch }
  ]
 
  ; to inline-host [ match

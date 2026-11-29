@@ -299,8 +299,8 @@ function handleIncomingRequest(req, res, security) {
 
  if (reqPathname === '/api/mcp' || reqPathname === '/api/agent' || reqPathname.startsWith('/api/agent/')) {
   return Promise.all([agentApiPromise, dataProxyPromise])
-   .then(([{ handleAgentApiRequest }, { secretStore, createAuthorizedRootKv }]) =>
-    handleAgentApiRequest(req, res, { secretStore, createAuthorizedRootKv })
+   .then(([{ handleAgentApiRequest }, { secretStore, createAuthorizedRootKv, networkPolicy }]) =>
+    handleAgentApiRequest(req, res, { secretStore, createAuthorizedRootKv, networkPolicy })
    )
    .catch(err => {
     if (!res.headersSent) {

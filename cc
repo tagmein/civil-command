@@ -18,7 +18,14 @@ import {
  unlockPackagesForExport,
 } from './agent-api.mjs'
 import { resolveAgentRemoteOptions } from './agent-remote.mjs'
-import { SESSION_TOKEN_HEADER } from './data.mjs'
+import {
+ SESSION_TOKEN_HEADER,
+ allowNetworkHost,
+ setNetworkLimits,
+ decideNetworkPermission,
+ fetchNetworkPolicy,
+ revokeNetworkHost,
+} from './data.mjs'
 import { startMcpStdioServer } from './mcp.mjs'
 import { openPackageInSession } from './storage.mjs'
 
@@ -342,6 +349,11 @@ Usage:
   ./cc set-flag <laneIdOrTitle> <tableNameOrId> <rowId> <columnNameOrId> <unknown|incorrect|none> [--session <idOrName>]
   ./cc delete-row <laneIdOrTitle> <tableNameOrId> <rowId> [--session <idOrName>]
   ./cc deployments [--ping] [--session <idOrName>]
+  ./cc network [list]
+  ./cc network allow <host> [--write] [--max-request <size>] [--max-response <size>]
+  ./cc network limits <host> [--max-request <size|default>] [--max-response <size|default>]
+  ./cc network revoke <host>
+  ./cc network decide <requestId> <allow|deny>
   ./cc mcp
 
 Remote Host Flags:
@@ -518,6 +530,39 @@ async function main() {
      })
     }
    }
+  }
+  console.log(JSON.stringify(out, null, 2))
+  if (!out.ok) process.exitCode = 1
+  return
+ }
+
+ if (cmd === 'network') {
+  const sub = positional[1] || 'list'
+  let out
+  if (sub === 'list' || sub === 'pending') {
+   out = await fetchNetworkPolicy(rootKv)
+  }
+  else if (sub === 'allow' && positional[2]) {
+   out = await allowNetworkHost(positional[2], {
+    write: flags.write === true,
+    maxRequestBytes: flags['max-request'],
+    maxResponseBytes: flags['max-response'],
+   }, rootKv)
+  }
+  else if (sub === 'limits' && positional[2] && (flags['max-request'] !== undefined || flags['max-response'] !== undefined)) {
+   out = await setNetworkLimits(positional[2], {
+    maxRequestBytes: flags['max-request'],
+    maxResponseBytes: flags['max-response'],
+   }, rootKv)
+  }
+  else if (sub === 'revoke' && positional[2]) {
+   out = await revokeNetworkHost(positional[2], rootKv)
+  }
+  else if (sub === 'decide' && positional[2] && (positional[3] === 'allow' || positional[3] === 'deny')) {
+   out = await decideNetworkPermission(positional[2], positional[3], rootKv)
+  }
+  else {
+   out = { ok: false, error: 'Usage: ./cc network [list] | allow <host> [--write] [--max-request <size>] [--max-response <size>] | limits <host> --max-request|--max-response <size|default> | revoke <host> | decide <requestId> <allow|deny>' }
   }
   console.log(JSON.stringify(out, null, 2))
   if (!out.ok) process.exitCode = 1
