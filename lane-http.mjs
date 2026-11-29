@@ -1,35 +1,101 @@
 import {
  buildTablesScope,
+ createTransport,
  defaultValueForType,
+ deserializeTransportPacket,
+ isTransportPacket,
  normalizePrimitiveType,
  runLines,
+ serializeTransportPacket,
 } from './field.mjs'
 
 export const HTTP_HANDLER_METHODS = ['get', 'post', 'put', 'patch', 'delete', 'head', 'options', 'all']
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS']
 export const RESPONSE_TAG = '__ccHttpResponse'
+export const VIEW_RESPONSE_TAG = '__ccHttpViewResponse'
 
-export function createResponseHelper() {
- return function respond(status = 200, body = null, headers = {}) {
-  const numStatus = Number(status)
-  const cleanStatus = Number.isFinite(numStatus) && numStatus >= 100 && numStatus <= 599
-   ? Math.trunc(numStatus)
-   : 200
-  const cleanHeaders = {}
-  if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
-   for (const [k, v] of Object.entries(headers)) {
-    if (k && v !== undefined && v !== null) {
-     cleanHeaders[String(k)] = String(v)
-    }
+function cleanResponseHeaders(headers) {
+ const cleanHeaders = {}
+ if (headers && typeof headers === 'object' && !Array.isArray(headers)) {
+  for (const [k, v] of Object.entries(headers)) {
+   if (k && v !== undefined && v !== null) {
+    cleanHeaders[String(k)] = String(v)
    }
   }
+ }
+ return cleanHeaders
+}
+
+function normalizeHttpStatus(status, fallback = 200) {
+ const numStatus = Number(status)
+ return Number.isFinite(numStatus) && numStatus >= 100 && numStatus <= 599
+  ? Math.trunc(numStatus)
+  : fallback
+}
+
+const VIEW_OPTION_KEYS = new Set(['status', 'title', 'headers', 'includeStartup', 'packets'])
+
+function isViewOptionPair(entry) {
+ return (
+  Array.isArray(entry) &&
+  entry.length === 2 &&
+  typeof entry[0] === 'string' &&
+  VIEW_OPTION_KEYS.has(entry[0])
+ )
+}
+
+export function createViewResponseHelper() {
+ return function respondView(...args) {
+  let opts = {}
+  const first = args[0]
+  const second = args[1]
+  if (args.length > 0 && args.every(isViewOptionPair)) {
+   for (const [k, v] of args) {
+    opts[k] = v
+   }
+  }
+  else if (typeof first === 'string') {
+   opts = second && typeof second === 'object' && !Array.isArray(second)
+    ? { ...second, title: first }
+    : { title: first }
+  }
+  else if (typeof first === 'number') {
+   opts = second && typeof second === 'object' && !Array.isArray(second)
+    ? { ...second, status: first }
+    : { status: first }
+  }
+  else if (Array.isArray(first)) {
+   opts = second && typeof second === 'object' && !Array.isArray(second)
+    ? { ...second, packets: first }
+    : { packets: first }
+  }
+  else if (first && typeof first === 'object') {
+   opts = { ...first }
+  }
+
   return {
-   [RESPONSE_TAG]: true,
-   status: cleanStatus,
-   body: body === undefined ? null : body,
-   headers: cleanHeaders,
+   [VIEW_RESPONSE_TAG]: true,
+   status: normalizeHttpStatus(opts.status, 200),
+   title: typeof opts.title === 'string' ? opts.title : '',
+   headers: cleanResponseHeaders(opts.headers),
+   includeStartup: opts.includeStartup === undefined ? null : Boolean(opts.includeStartup),
+   packets: Array.isArray(opts.packets) ? opts.packets : null,
   }
  }
+}
+
+export function createResponseHelper() {
+ const respondView = createViewResponseHelper()
+ function respond(status = 200, body = null, headers = {}) {
+  return {
+   [RESPONSE_TAG]: true,
+   status: normalizeHttpStatus(status, 200),
+   body: body === undefined ? null : body,
+   headers: cleanResponseHeaders(headers),
+  }
+ }
+ respond.view = respondView
+ return respond
 }
 
 export function isHttpResponseEnvelope(value) {
@@ -38,6 +104,15 @@ export function isHttpResponseEnvelope(value) {
   typeof value === 'object' &&
   Object.hasOwn(value, RESPONSE_TAG) &&
   value[RESPONSE_TAG] === true
+ )
+}
+
+export function isHttpViewEnvelope(value) {
+ return Boolean(
+  value &&
+  typeof value === 'object' &&
+  Object.hasOwn(value, VIEW_RESPONSE_TAG) &&
+  value[VIEW_RESPONSE_TAG] === true
  )
 }
 
@@ -277,7 +352,7 @@ export function buildRequestObject(options = {}) {
   ? { ...options.params }
   : {}
 
- return {
+ const reqObj = {
   method,
   path: pathname,
   pathname,
@@ -291,8 +366,20 @@ export function buildRequestObject(options = {}) {
   body,
   rawBody,
   params,
-  respond: createResponseHelper(),
  }
+ Object.defineProperty(reqObj, 'respond', {
+  value: createResponseHelper(),
+  enumerable: false,
+  writable: true,
+  configurable: true,
+ })
+ Object.defineProperty(reqObj, 'respondView', {
+  value: createViewResponseHelper(),
+  enumerable: false,
+  writable: true,
+  configurable: true,
+ })
+ return reqObj
 }
 
 export function detectLaneHandlers(state) {
@@ -452,11 +539,110 @@ function buildAllowHeader(methods, cors) {
  return Array.from(set).join(', ')
 }
 
-export async function executeLaneHttpRequest({ req, laneState, runFreshLane, cors = true } = {}) {
+function normalizeViewPacketsList(packets) {
+ const list = Array.isArray(packets) ? packets : []
+ const out = []
+ for (const pkt of list) {
+  if (!pkt) {
+   continue
+  }
+  if (typeof pkt === 'string') {
+   out.push(deserializeTransportPacket(pkt))
+  }
+  else if (isTransportPacket(pkt)) {
+   const wire = typeof pkt.wire === 'string' ? pkt.wire : serializeTransportPacket(pkt)
+   out.push(deserializeTransportPacket(wire))
+  }
+ }
+ return out
+}
+
+export async function executeLaneHttpRequest({
+ req,
+ laneState,
+ runFreshLane,
+ transport = null,
+ startupPackets = null,
+ renderViewHtml = null,
+ title = '',
+ cors = true,
+} = {}) {
  const requestObj = req && typeof req === 'object' ? req : buildRequestObject({})
  const method = String(requestObj.method || 'GET').toUpperCase()
  const methodLower = method.toLowerCase()
  const info = detectLaneHandlers(laneState)
+ const startupList = Array.isArray(startupPackets) ? startupPackets : []
+
+ const materializeViewResponse = async (viewSpec, handlerPackets, mode, handlerName, detectedHandlers) => {
+  const spec = viewSpec && typeof viewSpec === 'object' ? viewSpec : {}
+  let chosenPackets
+  if (Array.isArray(spec.packets)) {
+   chosenPackets = spec.packets
+  }
+  else if (handlerPackets.length > 0) {
+   chosenPackets = spec.includeStartup === true && startupList.length > 0
+    ? [...startupList, ...handlerPackets]
+    : handlerPackets
+  }
+  else if (spec.includeStartup !== false && startupList.length > 0) {
+   chosenPackets = startupList
+  }
+  else if (spec.fallbackPacket) {
+   chosenPackets = [spec.fallbackPacket]
+  }
+  else {
+   chosenPackets = []
+  }
+
+  const cleanPackets = normalizeViewPacketsList(chosenPackets)
+  const viewTitle = typeof spec.title === 'string' && spec.title.trim()
+   ? spec.title.trim()
+   : (typeof title === 'string' && title.trim() ? title.trim() : 'Civil Command')
+  const viewHeaders = cleanResponseHeaders(spec.headers)
+  if (!findHeaderIgnoreCase(viewHeaders, 'content-type')) {
+   viewHeaders['Content-Type'] = 'text/html; charset=utf-8'
+  }
+  const viewStatus = normalizeHttpStatus(spec.status, 200)
+
+  if (typeof renderViewHtml === 'function') {
+   const html = await renderViewHtml({
+    packets: cleanPackets,
+    title: viewTitle,
+    req: requestObj,
+   })
+   const res = normalizeHttpResult(
+    { [RESPONSE_TAG]: true, status: viewStatus, body: html, headers: viewHeaders },
+    { cors, method }
+   )
+   return {
+    ...res,
+    mode,
+    handlerName,
+    detectedHandlers,
+    isView: true,
+    viewPacketsCount: cleanPackets.length,
+   }
+  }
+
+  const res = normalizeHttpResult(
+   { [RESPONSE_TAG]: true, status: viewStatus, body: '', headers: viewHeaders },
+   { cors, method }
+  )
+  return {
+   ...res,
+   mode,
+   handlerName,
+   detectedHandlers,
+   isView: true,
+   viewPacketsCount: cleanPackets.length,
+   _viewRender: {
+    status: viewStatus,
+    title: viewTitle,
+    headers: viewHeaders,
+    packets: cleanPackets,
+   },
+  }
+ }
 
  if (info.hasHandlers) {
   const direct = info.handlers[methodLower]
@@ -502,7 +688,37 @@ export async function executeLaneHttpRequest({ req, laneState, runFreshLane, cor
   }
 
   try {
+   const beforeCount = transport && typeof transport.packets === 'function'
+    ? transport.packets().length
+    : 0
    const result = await handler(requestObj)
+   const allTransportPackets = transport && typeof transport.packets === 'function'
+    ? transport.packets()
+    : []
+   const handlerPackets = allTransportPackets.slice(beforeCount)
+
+   if (isHttpViewEnvelope(result)) {
+    return materializeViewResponse(result, handlerPackets, 'handler', handlerName, info.methods)
+   }
+   if (isTransportPacket(result)) {
+    return materializeViewResponse(
+     { status: 200, headers: {}, includeStartup: false, fallbackPacket: result },
+     handlerPackets,
+     'handler',
+     handlerName,
+     info.methods
+    )
+   }
+   if (result === undefined && handlerPackets.length > 0) {
+    return materializeViewResponse(
+     { status: 200, headers: {}, includeStartup: false },
+     handlerPackets,
+     'handler',
+     handlerName,
+     info.methods
+    )
+   }
+
    const res = normalizeHttpResult(result, { cors, method })
    return {
     ...res,
@@ -581,6 +797,19 @@ export async function executeLaneHttpRequest({ req, laneState, runFreshLane, cor
     handlerName: null,
     detectedHandlers: [],
    }
+  }
+  const outcomeSent = outcome && Array.isArray(outcome.sent) ? outcome.sent : startupList
+  if (isHttpViewEnvelope(extracted.value)) {
+   return materializeViewResponse(extracted.value, outcomeSent, 'expression', null, [])
+  }
+  if (isTransportPacket(extracted.value)) {
+   return materializeViewResponse(
+    { status: 200, headers: {}, includeStartup: false, fallbackPacket: extracted.value },
+    outcomeSent,
+    'expression',
+    null,
+    []
+   )
   }
   const res = normalizeHttpResult(extracted.value, { cors, method })
   return {
@@ -692,9 +921,11 @@ export async function simulateLaneRequest({
  inputs = [],
  tables = [],
  laneId = 'lane',
+ title = '',
  laneData = null,
  importLaneFn = null,
  fetchFn = null,
+ renderViewHtml = null,
  req = {},
  cachedState = null,
  cors = true,
@@ -745,6 +976,7 @@ export async function simulateLaneRequest({
   return env
  }
 
+ const simTransport = createTransport()
  let startupOutcome = null
  let laneState = cachedState && !forceFresh && detectLaneHandlers(cachedState).hasHandlers
   ? cachedState
@@ -754,17 +986,30 @@ export async function simulateLaneRequest({
   startupOutcome = await runLines(cleanLines, {
    filename: laneId || 'lane',
    initialState: buildInitialState(requestObj),
+   transport: simTransport,
   })
   laneState = startupOutcome.state
  }
 
  const runFreshLane = async freshReq => {
-  if (startupOutcome) {
+  if (startupOutcome && freshReq === requestObj) {
    return startupOutcome
   }
   return runLines(cleanLines, {
    filename: laneId || 'lane',
    initialState: buildInitialState(freshReq),
+   transport: createTransport(),
+  })
+ }
+
+ const defaultRenderViewHtml = async ({ packets, title: viewTitle }) => {
+  const sandboxMod = await import('./sandbox.mjs')
+  const fieldModuleSource = await sandboxMod.loadInlineFieldModuleSource()
+  return sandboxMod.buildStandaloneViewHtml({
+   packets,
+   title: viewTitle || title || 'Civil Command',
+   fieldModuleSource,
+   laneId,
   })
  }
 
@@ -772,6 +1017,10 @@ export async function simulateLaneRequest({
   req: requestObj,
   laneState,
   runFreshLane,
+  transport: simTransport,
+  startupPackets: startupOutcome && Array.isArray(startupOutcome.sent) ? startupOutcome.sent : [],
+  renderViewHtml: typeof renderViewHtml === 'function' ? renderViewHtml : defaultRenderViewHtml,
+  title,
   cors,
  })
 

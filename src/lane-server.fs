@@ -19,6 +19,8 @@
   { nb $nb }
   { element $root-el }
   { tester-mode mock }
+  { resp-view-mode preview }
+  { resp-is-html false }
   { headers-open false }
   { resp-meta-open false }
   { is-loading false }
@@ -147,6 +149,19 @@
  !resp-meta.appendChild $resp-time
  !resp-meta.appendChild $resp-mode
 
+ ; to resp-view-tabs !document.createElement div
+ ; assign $resp-view-tabs { className 'cc-mode-switch cc-resp-view-tabs' } { hidden true }
+ ; to resp-preview-tab !document.createElement button
+ ; assign $resp-preview-tab { type button } { className 'lane-tab lane-tab--active' } { textContent Preview }
+ ; to resp-raw-tab !document.createElement button
+ ; assign $resp-raw-tab { type button } { className lane-tab } { textContent Raw }
+ !resp-view-tabs.appendChild $resp-preview-tab
+ !resp-view-tabs.appendChild $resp-raw-tab
+
+ ; to resp-preview-frame !document.createElement iframe
+ ; assign $resp-preview-frame { className cc-resp-preview } { title 'HTTP HTML Preview' } { hidden true }
+ !resp-preview-frame.setAttribute sandbox allow-scripts
+
  ; to resp-pre !document.createElement pre
  ; assign $resp-pre { className cc-resp-pre } { textContent '' }
 
@@ -156,6 +171,8 @@
  ; assign $resp-details-box { className cc-resp-details } { hidden true } { textContent '' }
 
  !resp-box.appendChild $resp-meta
+ !resp-box.appendChild $resp-view-tabs
+ !resp-box.appendChild $resp-preview-frame
  !resp-box.appendChild $resp-pre
  !resp-box.appendChild $resp-details-toggle
  !resp-box.appendChild $resp-details-box
@@ -452,6 +469,10 @@
   { resp-status $resp-status }
   { resp-time $resp-time }
   { resp-mode $resp-mode }
+  { resp-view-tabs $resp-view-tabs }
+  { resp-preview-tab $resp-preview-tab }
+  { resp-raw-tab $resp-raw-tab }
+  { resp-preview-frame $resp-preview-frame }
   { resp-pre $resp-pre }
   { resp-details-toggle $resp-details-toggle }
   { resp-details-box $resp-details-box }
@@ -732,6 +753,49 @@
   ]
  )
 
+ ; to sync-resp-view-mode (
+  ; to is-html [ propertyIs true view.resp-is-html ]
+  ; to show-preview [ and { propertyIs true is-html } { propertyIs preview view.resp-view-mode } ]
+  ; set [ ternary $is-html false true ] resp-view-tabs.hidden
+  ; set [ ternary $show-preview 'lane-tab lane-tab--active' lane-tab ] resp-preview-tab.className
+  ; set [ ternary $show-preview lane-tab 'lane-tab lane-tab--active' ] resp-raw-tab.className
+  ; set [ ternary $show-preview false true ] resp-preview-frame.hidden
+  ; set [ ternary $show-preview true false ] resp-pre.hidden
+ )
+
+ ; to set-resp-view-mode (
+  ; to { next-mode } $argv
+  ; set $next-mode view.resp-view-mode
+  !sync-resp-view-mode
+ )
+
+ ; to header-is-html (
+  ; to { hdrs } $argv
+  [ match
+   { $hdrs (
+    ; to entries-fn $window.Object.entries
+    [ match
+     { $entries-fn (
+      ; to ct-hit [ object { isHtml false } ]
+      ; each [ !window.Object.entries $hdrs ] (
+       ; to { pair } $argv
+       ; to k [ match { $pair.0 : !pair.0.toLowerCase } { true : '' } ]
+       ; condition { propertyIs content-type k } (
+        ; to v [ match { $pair.1 : !pair.1.toLowerCase } { true : '' } ]
+        [ match
+         { [ !v.includes 'text/html' ] : ; set true ct-hit.isHtml }
+        ]
+       )
+      )
+      $ct-hit.isHtml
+     ) }
+     { true : false }
+    ]
+   ) }
+   { true : false }
+  ]
+ )
+
  ; to render-response (
   ; to { resp } $argv
   ; set false resp-box.hidden
@@ -757,6 +821,12 @@
    { [ propertyIs undefined resp.bodyText ] : '' }
    { true : ; add '' $resp.bodyText }
   ]
+  ; to is-html !header-is-html $resp.headers
+  ; set $is-html view.resp-is-html
+  [ match
+   { $is-html : ; set $raw-text resp-preview-frame.srcdoc }
+   { true : ; set '' resp-preview-frame.srcdoc }
+  ]
   ; to formatted ; try (
    ; to trimmed !raw-text.trim
    [ match
@@ -768,6 +838,7 @@
    ]
   ) : $raw-text
   ; set $formatted resp-pre.textContent
+  !sync-resp-view-mode
 
   ; to details-obj [ object
    { headers [ match { $resp.headers : $resp.headers } { true : ; object } ] }
@@ -849,6 +920,7 @@
         { inputs $nb.inputs }
         { tables $nb.tables }
         { laneId $lane.id }
+        { title $lane.title }
         { laneData $lane.data }
         { importLaneFn $import-fn }
         { cors $cors-check.checked }
@@ -1740,6 +1812,8 @@
 
  !mock-mode-btn.addEventListener click : !set-tester-mode mock
  !live-mode-btn.addEventListener click : !set-tester-mode live
+ !resp-preview-tab.addEventListener click : !set-resp-view-mode preview
+ !resp-raw-tab.addEventListener click : !set-resp-view-mode raw
  !extra-toggle.addEventListener click (
   ; to next [ ternary $view.headers-open false true ]
   ; set $next view.headers-open

@@ -970,6 +970,7 @@ export function createLaneHttpServer(config = {}, opts = {}) {
    })
    const simRes = await simulateLaneRequestInWorker({
     laneId: snap.mainUnit.id,
+    title: snap.title || snap.mainUnit.title || '',
     lines: snap.mainUnit.lines,
     inputs: snap.mainUnit.inputs,
     tablesScope: snap.mainUnit.tablesScopeTemplate,

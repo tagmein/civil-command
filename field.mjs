@@ -917,6 +917,7 @@ const TRANSPORT_EXCLUDED_BINDINGS = new Set([
  'Number',
  'output',
  'respond',
+ 'respondView',
  'resyncLane',
  'setLaneLine',
  'syncLaneTable',
