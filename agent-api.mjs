@@ -97,6 +97,8 @@ import {
 } from './story.mjs'
 
 const MAX_JSON_BODY_BYTES = 4 * 1024 * 1024
+const CELL_FLAG_CHOICES = [...CELL_FLAGS, 'none']
+const CELL_FLAG_EXPECTED_TEXT = `${CELL_FLAGS.map(flag => `"${flag}"`).join(', ')}, or "none"`
 
 export const DEFAULT_AGENT_DATA_URL = 'http://localhost:8080/api/data?mode=disk'
 
@@ -1940,7 +1942,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
     }
     const rawFlagVal = Object.hasOwn(options, 'flag') ? options.flag : options.value
     if (!isExplicitFlagInputValid(rawFlagVal)) {
-     return { ok: false, error: 'flag must be "unknown", "incorrect", or "none"' }
+     return { ok: false, error: `flag must be ${CELL_FLAG_EXPECTED_TEXT}` }
     }
     setRowCellFlag(rowTarget, col.id, rawFlagVal)
    }
@@ -1953,7 +1955,7 @@ export async function agentMutateLaneTable(rootKv, options = {}) {
      continue
     }
     if (!isExplicitFlagInputValid(rawFlagVal)) {
-     return { ok: false, error: `Invalid cell flag "${rawFlagVal}" for column "${key}"; expected "unknown", "incorrect", or "none"` }
+     return { ok: false, error: `Invalid cell flag "${rawFlagVal}" for column "${key}"; expected ${CELL_FLAG_EXPECTED_TEXT}` }
     }
     setRowCellFlag(rowTarget, col.id, rawFlagVal)
    }
@@ -2410,9 +2412,9 @@ export const MCP_TOOLS = [
     localName: { type: 'string', description: 'Optional local table name override when action is import-table' },
     rowId: { type: 'string', description: 'Row ID (for update-row, upsert-row, set-flag, delete-row)' },
     values: { type: 'object', description: 'Row values keyed by column name or column ID' },
-    flags: { type: 'object', description: 'Per-cell flags keyed by column name or column ID (unknown | incorrect | none)' },
+    flags: { type: 'object', description: `Per-cell flags keyed by column name or column ID (${CELL_FLAG_CHOICES.join(' | ')})` },
     column: { type: 'string', description: 'Column name or ID when action is set-flag' },
-    flag: { type: 'string', enum: ['unknown', 'incorrect', 'none'], description: 'Cell flag value when action is set-flag' },
+    flag: { type: 'string', enum: CELL_FLAG_CHOICES, description: 'Cell flag value when action is set-flag' },
     columns: { type: 'array', description: 'Columns array when creating a table' },
     column: { type: 'object', description: 'Column definition when action is add-column' },
    },

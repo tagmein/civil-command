@@ -3255,23 +3255,14 @@ export const WORKFLOW_COLUMN_TYPES = [
  'boolean',
 ]
 
-export const CELL_FLAGS = Object.freeze(['unknown', 'incorrect'])
+export const CELL_FLAGS = Object.freeze(['unknown', 'incorrect', 'requested'])
 
 export function normalizeCellFlag(raw) {
  if (raw === null || raw === undefined || raw === false || raw === '') {
   return null
  }
  const clean = String(raw).trim().toLowerCase()
- if (clean === 'unknown') {
-  return 'unknown'
- }
- if (clean === 'incorrect') {
-  return 'incorrect'
- }
- if (clean === 'none' || clean === 'unset' || clean === 'normal' || clean === '') {
-  return null
- }
- return null
+ return CELL_FLAGS.includes(clean) ? clean : null
 }
 
 export function normalizeRowFlags(rawFlags, columns = null) {
@@ -3297,7 +3288,7 @@ export function normalizeRowFlags(rawFlags, columns = null) {
    continue
   }
   const norm = normalizeCellFlag(rawFlags[key])
-  if (norm === 'unknown' || norm === 'incorrect') {
+  if (norm !== null) {
    out[cleanKey] = norm
   }
  }
@@ -3326,7 +3317,7 @@ export function setRowCellFlag(row, colId, flag) {
  const previousFlag = getRowCellFlag(row, key)
  const nextFlag = normalizeCellFlag(flag)
  const nextFlags = normalizeRowFlags(row.flags)
- if (nextFlag === 'unknown' || nextFlag === 'incorrect') {
+ if (nextFlag !== null) {
   nextFlags[key] = nextFlag
   row.flags = nextFlags
  }
@@ -7184,7 +7175,7 @@ export function syncTableRowsInMemory(tables, tableNameOrId, rawRecords, keyColu
      continue
     }
     const normFlag = normalizeCellFlag(rawFlag)
-    if (normFlag === 'unknown' || normFlag === 'incorrect') {
+    if (normFlag !== null) {
      nextFlags[col.id] = normFlag
     }
     else {
@@ -7283,6 +7274,14 @@ const FILTER_OP_FLAGGED_INCORRECT = Object.freeze({
  inputKind: 'none',
 })
 
+const FILTER_OP_FLAGGED_REQUESTED = Object.freeze({
+ op: 'flagged_requested',
+ label: 'is flagged Requested',
+ shortLabel: 'flagged: Requested',
+ arity: 0,
+ inputKind: 'none',
+})
+
 const FILTER_OP_IS_FLAGGED = Object.freeze({
  op: 'is_flagged',
  label: 'is flagged',
@@ -7302,6 +7301,7 @@ const FILTER_OP_NOT_FLAGGED = Object.freeze({
 const FILTER_FLAG_OPERATORS = Object.freeze([
  FILTER_OP_FLAGGED_UNKNOWN,
  FILTER_OP_FLAGGED_INCORRECT,
+ FILTER_OP_FLAGGED_REQUESTED,
  FILTER_OP_IS_FLAGGED,
  FILTER_OP_NOT_FLAGGED,
 ])
@@ -8242,6 +8242,9 @@ export function evaluateTableFilter(row, filter, col, options = {}) {
  }
  if (op === 'flagged_incorrect') {
   return getRowCellFlag(row, col.id) === 'incorrect'
+ }
+ if (op === 'flagged_requested') {
+  return getRowCellFlag(row, col.id) === 'requested'
  }
  if (op === 'is_flagged') {
   return getRowCellFlag(row, col.id) !== null

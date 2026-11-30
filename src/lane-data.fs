@@ -483,10 +483,13 @@
  ; to cell-flag-none-opt !build-cell-menu-option null '' '' None 'Unset / normal cell state'
  ; to cell-flag-unknown-opt !build-cell-menu-option unknown lane-data-cell-menu-item--unknown '?' Unknown 'Mark when information is needed but missing'
  ; to cell-flag-incorrect-opt !build-cell-menu-option incorrect lane-data-cell-menu-item--incorrect '!' Incorrect 'Mark when information entered is incomplete or wrong'
+ ; to cell-flag-requested-opt !build-cell-menu-option requested lane-data-cell-menu-item--requested R Requested 'Mark as ready to be filled out'
  ; to cell-flag-none-btn $cell-flag-none-opt.btn
  ; to cell-flag-unknown-btn $cell-flag-unknown-opt.btn
  ; to cell-flag-incorrect-btn $cell-flag-incorrect-opt.btn
- ; to cell-menu-options-list { $cell-flag-none-opt $cell-flag-unknown-opt $cell-flag-incorrect-opt }
+ ; to cell-flag-requested-btn $cell-flag-requested-opt.btn
+ ; to view.cell-flag-requested-btn $cell-flag-requested-btn
+ ; to cell-menu-options-list { $cell-flag-none-opt $cell-flag-unknown-opt $cell-flag-incorrect-opt $cell-flag-requested-opt }
  !cell-flag-section.appendChild $cell-flag-section-label
  !cell-flag-section.appendChild $cell-menu-options-el
 
@@ -630,7 +633,7 @@
  )
 
  ; to view.get-cell-flag (
-  -- Returns the normalized cell flag ('unknown', 'incorrect', or null) stored on row for col-id
+  -- Returns the normalized cell flag (or null) stored on row for col-id
   ; to { row col-id } $argv
   [ match
    { [ and $getRowCellFlag $row $col-id ] : !getRowCellFlag $row $col-id }
@@ -640,6 +643,7 @@
      { $normalizeCellFlag : !normalizeCellFlag $raw }
      { [ propertyIs unknown raw ] : unknown }
      { [ propertyIs incorrect raw ] : incorrect }
+     { [ propertyIs requested raw ] : requested }
      { true : null }
     ]
    ) }
@@ -689,6 +693,7 @@
     ; to state-cls [ match
      { [ propertyIs unknown flag ] : ' lane-data-cell-menu-btn--unknown' }
      { [ propertyIs incorrect flag ] : ' lane-data-cell-menu-btn--incorrect' }
+     { [ propertyIs requested flag ] : ' lane-data-cell-menu-btn--requested' }
      { true : '' }
     ]
     ; to open-cls [ ternary $is-open ' lane-data-cell-menu-btn--open' '' ]
@@ -707,16 +712,19 @@
     ; to glyph [ match
      { [ propertyIs unknown flag ] : '?' }
      { [ propertyIs incorrect flag ] : '!' }
+     { [ propertyIs requested flag ] : R }
      { true : '' }
     ]
     ; to circle-cls [ match
      { [ propertyIs unknown flag ] : 'lane-data-cell-menu-circle lane-data-cell-menu-circle--unknown' }
      { [ propertyIs incorrect flag ] : 'lane-data-cell-menu-circle lane-data-cell-menu-circle--incorrect' }
+     { [ propertyIs requested flag ] : 'lane-data-cell-menu-circle lane-data-cell-menu-circle--requested' }
      { true : lane-data-cell-menu-circle }
     ]
     ; to base-ttl [ match
      { [ propertyIs unknown flag ] : 'Cell menu · Unknown — information is needed but missing' }
      { [ propertyIs incorrect flag ] : 'Cell menu · Incorrect — information entered is incomplete or wrong' }
+     { [ propertyIs requested flag ] : 'Cell menu · Requested — ready to be filled out' }
      { true : 'Cell menu' }
     ]
     ; to full-ttl [ ternary $can-flag $base-ttl [ add $base-ttl ' (cell flag disabled)' ] ]
@@ -865,7 +873,7 @@
  )
 
  ; to view.set-cell-flag (
-  -- Sets or clears the mutually exclusive cell flag ('unknown', 'incorrect', or null) on a row cell, updates DOM, and saves row flags
+  -- Sets or clears the mutually exclusive cell flag on a row cell, updates DOM, and saves row flags
   ; to { tbl row col next-flag } $argv
   [ match
    { [ and $tbl $row $col ] (
@@ -878,6 +886,7 @@
        ; to norm-f [ match
         { [ propertyIs unknown next-flag ] : unknown }
         { [ propertyIs incorrect next-flag ] : incorrect }
+        { [ propertyIs requested next-flag ] : requested }
         { true : null }
        ]
        ; to cur-flags [ match { $row.flags : $row.flags } { true : ; object } ]
@@ -934,6 +943,7 @@
       [ match
        { [ propertyIs flagged_unknown flt.operator ] : ; set true has-flag-filter.hit }
        { [ propertyIs flagged_incorrect flt.operator ] : ; set true has-flag-filter.hit }
+       { [ propertyIs flagged_requested flt.operator ] : ; set true has-flag-filter.hit }
        { [ propertyIs is_flagged flt.operator ] : ; set true has-flag-filter.hit }
        { [ propertyIs not_flagged flt.operator ] : ; set true has-flag-filter.hit }
       ]
@@ -5321,6 +5331,7 @@
   ; to flag-cls [ match
    { [ propertyIs unknown cell-flag ] : ; add $req-cls ' lane-data-td--flag-unknown' }
    { [ propertyIs incorrect cell-flag ] : ; add $req-cls ' lane-data-td--flag-incorrect' }
+   { [ propertyIs requested cell-flag ] : ; add $req-cls ' lane-data-td--flag-requested' }
    { true : $req-cls }
   ]
   [ ternary $is-highlighted [ add $flag-cls ' lane-data-td--highlighted' ] $flag-cls ]
@@ -5355,6 +5366,7 @@
     ; to m-cls [ match
      { [ propertyIs unknown flag ] : ; add $m-base ' lane-data-multi--flag-unknown' }
      { [ propertyIs incorrect flag ] : ; add $m-base ' lane-data-multi--flag-incorrect' }
+     { [ propertyIs requested flag ] : ; add $m-base ' lane-data-multi--flag-requested' }
      { true : $m-base }
     ]
     ; set $m-cls multi-wrap.className
@@ -8796,6 +8808,7 @@
       { [ propertyIs $cell-flag-none-btn target ] : true }
       { [ propertyIs $cell-flag-unknown-btn target ] : true }
       { [ propertyIs $cell-flag-incorrect-btn target ] : true }
+      { [ propertyIs $cell-flag-requested-btn target ] : true }
       { [ propertyIs $cell-collect-btn target ] : true }
       { [ and $view.cell-menu-state.anchor-el [ propertyIs $view.cell-menu-state.anchor-el target ] ] : true }
       { [ and $view.cell-menu-state.anchor-el.circle-el [ propertyIs $view.cell-menu-state.anchor-el.circle-el target ] ] : true }

@@ -667,7 +667,7 @@
  ; to allow-flag-label !document.createElement span
  ; assign $allow-flag-label { textContent 'Set cell flag' }
  ; to allow-flag-hint !document.createElement span
- ; assign $allow-flag-hint { className lane-table-import-perm-hint } { textContent 'Allow marking cells Unknown or Incorrect' }
+ ; assign $allow-flag-hint { className lane-table-import-perm-hint } { textContent 'Allow setting or clearing cell flags' }
  !allow-flag-row.appendChild $allow-flag-checkbox
  !allow-flag-row.appendChild $allow-flag-label
  !allow-flag-row.appendChild $allow-flag-hint
