@@ -5517,7 +5517,7 @@
     width: 14px;
    }
 
-   .lane-data-td--cell:hover .lane-data-cell-menu-btn:not(:disabled) .lane-data-cell-menu-circle:not(.lane-data-cell-menu-circle--unknown):not(.lane-data-cell-menu-circle--incorrect) {
+   .lane-data-td--cell:hover .lane-data-cell-menu-btn[data-cell-flag=""]:not(:disabled) .lane-data-cell-menu-circle {
     border-color: #ffffff5c;
    }
 
@@ -5528,8 +5528,8 @@
     outline: none;
    }
 
-   .lane-data-cell-menu-btn:hover:not(:disabled) .lane-data-cell-menu-circle:not(.lane-data-cell-menu-circle--unknown):not(.lane-data-cell-menu-circle--incorrect),
-   .lane-data-cell-menu-btn:focus-visible:not(:disabled) .lane-data-cell-menu-circle:not(.lane-data-cell-menu-circle--unknown):not(.lane-data-cell-menu-circle--incorrect) {
+   .lane-data-cell-menu-btn[data-cell-flag=""]:hover:not(:disabled) .lane-data-cell-menu-circle,
+   .lane-data-cell-menu-btn[data-cell-flag=""]:focus-visible:not(:disabled) .lane-data-cell-menu-circle {
     border-color: #ffffff90;
    }
 
@@ -5540,7 +5540,7 @@
     border-color: #9ce5ff88;
    }
 
-   .lane-data-cell-menu-btn--open .lane-data-cell-menu-circle:not(.lane-data-cell-menu-circle--unknown):not(.lane-data-cell-menu-circle--incorrect) {
+   .lane-data-cell-menu-btn--open[data-cell-flag=""] .lane-data-cell-menu-circle {
     border-color: #bfefff;
    }
 
@@ -5568,6 +5568,18 @@
     border-color: #ff7777;
    }
 
+   .lane-data-cell-menu-btn--requested {
+    background: #192746;
+    border-color: #8ba7ffbb;
+   }
+
+   .lane-data-cell-menu-btn--requested:hover:not(:disabled),
+   .lane-data-cell-menu-btn--requested:focus-visible:not(:disabled),
+   .lane-data-cell-menu-btn--requested.lane-data-cell-menu-btn--open {
+    background: #22355d;
+    border-color: #8ba7ff;
+   }
+
    .lane-data-cell-menu-circle--unknown,
    .lane-data-cell-menu-item--unknown .lane-data-cell-menu-swatch {
     background: #ff9f4338;
@@ -5582,13 +5594,21 @@
     color: #ffd6d6;
    }
 
+   .lane-data-cell-menu-circle--requested,
+   .lane-data-cell-menu-item--requested .lane-data-cell-menu-swatch {
+    background: #8ba7ff38;
+    border-color: #8ba7ff;
+    color: #dce5ff;
+   }
+
    .lane-data-cell-menu-btn:disabled {
     cursor: not-allowed;
     opacity: 0.45;
    }
 
    .lane-data-cell-menu-btn--unknown:disabled,
-   .lane-data-cell-menu-btn--incorrect:disabled {
+   .lane-data-cell-menu-btn--incorrect:disabled,
+   .lane-data-cell-menu-btn--requested:disabled {
     opacity: 0.85;
    }
 
@@ -5664,6 +5684,33 @@
     background: #3a1216;
     border-color: #ff5555cc;
     color: #ffb8b8;
+   }
+
+   .lane-data-td--flag-requested {
+    background: #8ba7ff24;
+    box-shadow: inset 0 0 0 1px #8ba7ff66;
+   }
+
+   .lane-data-td--flag-requested .lane-data-cell-input:not(.lane-data-cell-input--invalid),
+   .lane-data-td--flag-requested .lane-data-cell-select:not(.lane-data-cell-select--invalid),
+   .lane-data-td--flag-requested .lane-data-row-trigger:not(.lane-data-row-trigger--invalid),
+   .lane-data-td--flag-requested .lane-data-multi-item,
+   .lane-data-td--flag-requested .lane-data-multi-filter,
+   .lane-data-td--flag-requested .lane-data-multi-add {
+    background-color: #192746;
+    border-color: #8ba7ffbb;
+    color: #dce5ff;
+   }
+
+   .lane-data-td--flag-requested .lane-data-bool-wrap:not(.lane-data-bool-wrap--invalid) {
+    color: #dce5ff;
+   }
+
+   .lane-data-td--flag-requested .lane-data-multi-item .lane-data-cell-input:not(.lane-data-cell-input--invalid),
+   .lane-data-td--flag-requested .lane-data-multi-item .lane-data-cell-select:not(.lane-data-cell-select--invalid),
+   .lane-data-td--flag-requested .lane-data-multi-item .lane-data-row-trigger:not(.lane-data-row-trigger--invalid) {
+    background-color: transparent;
+    border-color: transparent;
    }
 
    .lane-data-cell-menu {
@@ -5819,6 +5866,14 @@
     color: #ffc8c8;
    }
 
+   .lane-data-cell-menu-item--requested:hover:not(:disabled),
+   .lane-data-cell-menu-item--requested:focus-visible:not(:disabled),
+   .lane-data-cell-menu-item--requested.lane-data-cell-menu-item--active {
+    background: #8ba7ff24;
+    border-color: #8ba7ff88;
+    color: #dce5ff;
+   }
+
    .lane-data-cell-menu-swatch {
     border-color: #ffffff48;
     margin-top: 1px;
@@ -5857,6 +5912,10 @@
 
    .lane-data-cell-menu-item--incorrect .lane-data-cell-menu-check {
     color: #ff8a8a;
+   }
+
+   .lane-data-cell-menu-item--requested .lane-data-cell-menu-check {
+    color: #8ba7ff;
    }
 
    .lane-data-cell-menu-item-desc {

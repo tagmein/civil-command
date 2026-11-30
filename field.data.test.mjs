@@ -8473,7 +8473,7 @@ test('Data tab multi-type constraints UI: integer/boolean workflow & matching Fr
 })
 
 test('Cell flag helpers, row serialization/hydration, syncTable preservation, snapshot revision, and flag filter operators', async () => {
- assert.deepEqual(CELL_FLAGS, ['unknown', 'incorrect'])
+ assert.deepEqual(CELL_FLAGS, ['unknown', 'incorrect', 'requested'])
  assert.equal(normalizeCellFlag('unknown'), 'unknown')
  assert.equal(normalizeCellFlag('  UNKNOWN '), 'unknown')
  assert.equal(normalizeCellFlag('incorrect'), 'incorrect')
@@ -8519,14 +8519,14 @@ test('Cell flag helpers, row serialization/hydration, syncTable preservation, sn
  // serializeTableRow / parseStoredTables / loadLaneTables round-trip
  const plainRow = { id: 'r-plain', values: { 'c-name': 'Grace' } }
  assert.equal(Object.hasOwn(JSON.parse(serializeTableRow(plainRow)), 'flags'), false)
- const flaggedRow = { id: 'r-flagged', values: { 'c-name': 'Ada', 'c-age': 42 }, flags: { 'c-name': 'incorrect', 'c-age': 'unknown' } }
+ const flaggedRow = { id: 'r-flagged', values: { 'c-name': 'Ada', 'c-age': 42 }, flags: { 'c-name': 'incorrect', 'c-age': 'requested' } }
  assert.deepEqual(JSON.parse(serializeTableRow(flaggedRow)), flaggedRow)
 
  const reparsed = parseStoredTables(JSON.stringify([
   { id: 't1', name: 'people', columns: cols, rows: [plainRow, flaggedRow] },
  ]))
  assert.equal(Object.hasOwn(reparsed[0].rows[0], 'flags'), false)
- assert.deepEqual(reparsed[0].rows[1].flags, { 'c-name': 'incorrect', 'c-age': 'unknown' })
+ assert.deepEqual(reparsed[0].rows[1].flags, flaggedRow.flags)
 
  const kvMap = new Map()
  const makeKv = (prefix = '') => {
@@ -8543,7 +8543,7 @@ test('Cell flag helpers, row serialization/hydration, syncTable preservation, sn
  await saveLaneTables(rootKv, laneData, 'lane-flags-unit', reparsed)
  const loadedTables = await loadLaneTables(rootKv, laneData, 'lane-flags-unit')
  assert.equal(Object.hasOwn(loadedTables[0].rows[0], 'flags'), false)
- assert.deepEqual(loadedTables[0].rows[1].flags, { 'c-name': 'incorrect', 'c-age': 'unknown' })
+ assert.deepEqual(loadedTables[0].rows[1].flags, flaggedRow.flags)
 
  // Snapshot revision distinguishes flagged vs unflagged rows
  const revBefore = computeLaneSnapshotRevision({ laneId: 'l1', tables: loadedTables })
@@ -8561,17 +8561,17 @@ test('Cell flag helpers, row serialization/hydration, syncTable preservation, sn
  assert.deepEqual(loadedTables[0].rows[0].flags, { 'c-name': 'unknown' })
  assert.deepEqual(loadedTables[0].rows[1].flags, { 'c-age': 'incorrect' })
  const syncFlagOnly = syncTableRowsInMemory(loadedTables, 'people', [
-  { _rowId: 'r-plain', name: 'Grace Hopper', age: 85, _flags: { name: 'incorrect' } },
+  { _rowId: 'r-plain', name: 'Grace Hopper', age: 85, _flags: { name: ' Requested ' } },
   { _rowId: 'r-flagged', name: 'Ada Lovelace', age: 36, _flags: { age: 'incorrect' } },
  ])
  assert.equal(syncFlagOnly.changed, true)
- assert.deepEqual(loadedTables[0].rows[0].flags, { 'c-name': 'incorrect' })
+ assert.deepEqual(loadedTables[0].rows[0].flags, { 'c-name': 'requested' })
 
  // Filter operators across scalar and multiple[] columns
  for (const colType of DATA_COLUMN_TYPES) {
   for (const multiple of [false, true]) {
    const ops = getFilterOperatorsForColumn({ id: `col-${colType}`, name: colType, type: colType, multiple })
-   for (const flagOp of ['flagged_unknown', 'flagged_incorrect', 'is_flagged', 'not_flagged']) {
+   for (const flagOp of ['flagged_unknown', 'flagged_incorrect', 'flagged_requested', 'is_flagged', 'not_flagged']) {
     assert.ok(ops.some(o => o.op === flagOp), `${colType}${multiple ? '[]' : ''} missing ${flagOp}`)
    }
   }
@@ -8584,15 +8584,17 @@ test('Cell flag helpers, row serialization/hydration, syncTable preservation, sn
    { id: 'r1', values: { 'c-name': 'A', 'c-age': 1 }, flags: { 'c-name': 'unknown' } },
    { id: 'r2', values: { 'c-name': 'B', 'c-age': 2 }, flags: { 'c-name': 'incorrect' } },
    { id: 'r3', values: { 'c-name': 'C', 'c-age': 3 } },
+   { id: 'r4', values: { 'c-name': '', 'c-age': 4 }, flags: { 'c-name': 'requested' } },
   ],
  }
  assert.deepEqual(filterTableRows(filterTbl, [{ id: 'f1', columnId: 'c-name', operator: 'flagged_unknown' }]).matchedEntries.map(e => e.row.id), ['r1'])
  assert.deepEqual(filterTableRows(filterTbl, [{ id: 'f2', columnId: 'c-name', operator: 'flagged_incorrect' }]).matchedEntries.map(e => e.row.id), ['r2'])
- assert.deepEqual(filterTableRows(filterTbl, [{ id: 'f3', columnId: 'c-name', operator: 'is_flagged' }]).matchedEntries.map(e => e.row.id), ['r1', 'r2'])
+ assert.deepEqual(filterTableRows(filterTbl, [{ id: 'f3', columnId: 'c-name', operator: 'is_flagged' }]).matchedEntries.map(e => e.row.id), ['r1', 'r2', 'r4'])
  assert.deepEqual(filterTableRows(filterTbl, [{ id: 'f4', columnId: 'c-name', operator: 'not_flagged' }]).matchedEntries.map(e => e.row.id), ['r3'])
+ assert.deepEqual(filterTableRows(filterTbl, [{ id: 'f5', columnId: 'c-name', operator: 'flagged_requested' }]).matchedEntries.map(e => e.row.id), ['r4'])
 })
 
-test('Data tab Cell menu & cell flags: input-matched square top-right button, blank/flag circles, Unknown (orange) / Incorrect (red) / None highlights, per-row storage, subtables, reload, remote sync, column delete, and Agent API', async () => {
+test('Data tab Cell menu & cell flags: highlights, per-row storage, subtables, reload, remote sync, column delete, and Agent API', async () => {
  const indexHtml = await fs.readFile(new URL('./index.html', import.meta.url), 'utf8')
  assert.match(indexHtml, /--lane-data-cell-size:\s*20px;/)
  assert.match(indexHtml, /\.lane-data-cell-input\s*\{[^}]*height:\s*var\(--lane-data-cell-size,\s*20px\);/)
@@ -8602,6 +8604,10 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
  assert.match(indexHtml, /\.lane-data-lane-open-btn\s*\{[^}]*height:\s*var\(--lane-data-cell-size,\s*20px\);[^}]*line-height:\s*1\.2;[^}]*padding:\s*0 0\.45em;/s)
  assert.match(indexHtml, /\.lane-data-cell-menu-btn\s*\{[^}]*aspect-ratio:\s*1\s*\/\s*1;[^}]*height:\s*var\(--lane-data-cell-size,\s*20px\);[^}]*top:\s*2px;[^}]*width:\s*var\(--lane-data-cell-size,\s*20px\);/)
  assert.match(indexHtml, /\.lane-data-cell-menu-circle,\s*\.lane-data-cell-menu-swatch\s*\{[^}]*border-radius:\s*50%;/)
+ const flagColors = ['unknown', 'incorrect', 'requested'].map(flag =>
+  indexHtml.match(new RegExp(`\\.lane-data-td--flag-${flag}\\s*\\{\\s*background:\\s*(#[\\da-f]{6})[\\da-f]{2};`, 'i'))?.[1])
+ assert.ok(flagColors.every(Boolean))
+ assert.equal(new Set(flagColors).size, 3)
  const mainSource = await fs.readFile(new URL('./src/main.fs', import.meta.url), 'utf8')
  const laneSource = await fs.readFile(new URL('./src/lane-control.fs', import.meta.url), 'utf8')
  const notebookSource = await fs.readFile(new URL('./src/lane-notebook.fs', import.meta.url), 'utf8')
@@ -8875,6 +8881,9 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   assert.equal(dv['cell-flag-unknown-btn'].children[0].textContent, '?')
   assert.equal(dv['cell-flag-incorrect-btn'].attributes['aria-checked'], 'false')
   assert.equal(dv['cell-flag-incorrect-btn'].children[0].textContent, '!')
+  assert.equal(dv['cell-flag-requested-btn'].attributes['aria-checked'], 'false')
+  assert.equal(dv['cell-flag-requested-btn'].children[1].children[0].children[0].textContent, 'Requested')
+  assert.match(dv['cell-flag-requested-btn'].children[1].children[1].textContent, /ready to be filled out/i)
   assert.match(dv['cell-flag-unknown-btn'].children[1].children[1].textContent, /needed but missing/i)
   assert.match(dv['cell-flag-incorrect-btn'].children[1].children[1].textContent, /incomplete or wrong/i)
 
@@ -8937,30 +8946,38 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   assert.match(nameCell.td.className, /lane-data-td--flag-incorrect/)
   assert.match(nameCell.td.className, /lane-data-td--sized/)
 
-  // 6. Flag multiple[] cell Unknown (orange) and subtable cell Incorrect (red)
+  // 6. Flag multiple[] cell Requested (blue) and subtable cell Incorrect (red)
   await tagsCell['menu-btn'].listeners.click({ stopPropagation() {} })
-  await dv['cell-flag-unknown-btn'].listeners.click({ stopPropagation() {} })
-  assert.deepEqual(cRow1.flags, { [nameCol.id]: 'incorrect', [tagsCol.id]: 'unknown' })
-  assert.match(tagsCell.td.className, /lane-data-td--flag-unknown/)
-  assert.match(tagsCell['multi-wrap'].className, /lane-data-multi--flag-unknown/)
+  await dv['cell-flag-requested-btn'].listeners.click({ stopPropagation() {} })
+  assert.deepEqual(cRow1.flags, { [nameCol.id]: 'incorrect', [tagsCol.id]: 'requested' })
+  assert.match(tagsCell.td.className, /lane-data-td--flag-requested/)
+  assert.match(tagsCell['multi-wrap'].className, /lane-data-multi--flag-requested/)
 
   await subNoteCell['menu-btn'].listeners.click({ stopPropagation() {} })
   await dv['cell-flag-incorrect-btn'].listeners.click({ stopPropagation() {} })
   assert.deepEqual(nRow1.flags, { [noteTextCol.id]: 'incorrect' })
   assert.match(subNoteCell.td.className, /lane-data-td--flag-incorrect/)
 
-  // 7. Flag filter updates rows and clearing via None restores normal state
+  // 7. Requested replaces Incorrect, and clearing it updates the active filter immediately
+  await nameCell['menu-btn'].listeners.click({ stopPropagation() {} })
+  await dv['cell-flag-requested-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(cRow1.flags[nameCol.id], 'requested')
+  assert.equal(nameCell.td.attributes['data-cell-flag'], 'requested')
+  assert.doesNotMatch(nameCell.td.className, /lane-data-td--flag-incorrect/)
+  assert.match(nameCell['menu-btn'].className, /lane-data-cell-menu-btn--requested/)
+  assert.equal(nameCell['menu-circle'].textContent, 'R')
   const nameFilterCell = dv['grid-filter-cells'].find(fc => fc.col && fc.col.id === nameCol.id)
   await nameFilterCell['add-btn'].listeners.click({ stopPropagation() {} })
-  dv['filter-op-select'].value = 'flagged_incorrect'
+  dv['filter-op-select'].value = 'flagged_requested'
   await dv['filter-op-select'].listeners.change()
   await dv['filter-apply-btn'].listeners.click()
   assert.equal(dv['grid-rows'].length, 1)
   assert.equal(dv['grid-rows'][0].row.id, cRow1.id)
 
   await dv['grid-rows'][0].cells[0]['menu-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(dv['cell-flag-requested-btn'].attributes['aria-checked'], 'true')
   await dv['cell-flag-none-btn'].listeners.click({ stopPropagation() {} })
-  assert.deepEqual(cRow1.flags, { [tagsCol.id]: 'unknown' })
+  assert.deepEqual(cRow1.flags, { [tagsCol.id]: 'requested' })
   assert.equal(dv['grid-rows'].length, 0)
   await dv['reset-active-view']()
   assert.equal(dv['grid-rows'].length, 2)
@@ -8969,10 +8986,10 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   assert.equal(dv['grid-rows'][0].cells[0]['menu-circle'].textContent, '')
   assert.equal(dv['grid-rows'][0].cells[0]['menu-circle'].className, 'lane-data-cell-menu-circle')
 
-  // Mark ageCell Unknown so row 1 has age=unknown and tags=unknown before reload
+  // Mark ageCell Unknown so row 1 has age=unknown and tags=requested before reload
   await dv['grid-rows'][0].cells[1]['menu-btn'].listeners.click({ stopPropagation() {} })
   await dv['cell-flag-unknown-btn'].listeners.click({ stopPropagation() {} })
-  assert.deepEqual(cRow1.flags, { [tagsCol.id]: 'unknown', [ageCol.id]: 'unknown' })
+  assert.deepEqual(cRow1.flags, { [tagsCol.id]: 'requested', [ageCol.id]: 'unknown' })
 
   // 8. Reload runtime and verify flags & highlights persist across reload
   const reloaded = createRuntime(mockWindow.location.pathname)
@@ -8981,13 +8998,14 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   const rDv = rLane.notebook['data-view']
   await rDv['select-table'](contactsTbl.id)
   const rContacts = rDv.tables.find(t => t.id === contactsTbl.id)
-  assert.deepEqual(rContacts.rows[0].flags, { [tagsCol.id]: 'unknown', [ageCol.id]: 'unknown' })
+  assert.deepEqual(rContacts.rows[0].flags, { [tagsCol.id]: 'requested', [ageCol.id]: 'unknown' })
   assert.equal(Object.hasOwn(rContacts.rows[1], 'flags'), false)
   assert.match(rDv['grid-rows'][0].cells[1].td.className, /lane-data-td--flag-unknown/)
   assert.equal(rDv['grid-rows'][0].cells[1]['menu-btn'].textContent, '')
   assert.equal(rDv['grid-rows'][0].cells[1]['menu-circle'].textContent, '?')
   assert.equal(rDv['grid-rows'][0].cells[1]['menu-circle'].className, 'lane-data-cell-menu-circle lane-data-cell-menu-circle--unknown')
-  assert.match(rDv['grid-rows'][0].cells[2].td.className, /lane-data-td--flag-unknown/)
+  assert.match(rDv['grid-rows'][0].cells[2].td.className, /lane-data-td--flag-requested/)
+  assert.equal(rDv['grid-rows'][0].cells[2]['menu-circle'].className, 'lane-data-cell-menu-circle lane-data-cell-menu-circle--requested')
 
   // 9. Remote imported tables: read-only disables Cell menu & blocks set-cell-flag; read-write propagates flags
   await reloaded.f.state.tableHeadRowAddButton.listeners.click()
@@ -9009,6 +9027,7 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   assert.equal(roDv['cell-flag-none-btn'].disabled, true)
   assert.equal(roDv['cell-flag-unknown-btn'].disabled, true)
   assert.equal(roDv['cell-flag-incorrect-btn'].disabled, true)
+  assert.equal(roDv['cell-flag-requested-btn'].disabled, true)
   assert.notEqual(roDv['cell-collect-btn'].disabled, true)
   await roDv['close-cell-menu']()
   await roDv['set-cell-flag'](roTbl, roTbl.rows[0], ageCol, 'incorrect')
@@ -9029,15 +9048,15 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   })
   assert.equal(rwDv['grid-rows'][0].cells[0]['menu-btn'].disabled, false)
   await rwDv['grid-rows'][0].cells[0]['menu-btn'].listeners.click({ stopPropagation() {} })
-  await rwDv['cell-flag-incorrect-btn'].listeners.click({ stopPropagation() {} })
-  assert.equal(rContacts.rows[0].flags[nameCol.id], 'incorrect')
-  assert.match(rDv['grid-rows'][0].cells[0].td.className, /lane-data-td--flag-incorrect/)
+  await rwDv['cell-flag-requested-btn'].listeners.click({ stopPropagation() {} })
+  assert.equal(rContacts.rows[0].flags[nameCol.id], 'requested')
+  assert.match(rDv['grid-rows'][0].cells[0].td.className, /lane-data-td--flag-requested/)
 
   // 10. Deleting a flagged column strips its key from row.flags
   await rDv['request-delete-column'](rContacts, 1) // delete ageCol
   await rDv['confirm-modal']['confirm-btn'].listeners.click()
   assert.equal(rContacts.rows[0].flags[ageCol.id], undefined)
-  assert.deepEqual(rContacts.rows[0].flags, { [tagsCol.id]: 'unknown', [nameCol.id]: 'incorrect' })
+  assert.deepEqual(rContacts.rows[0].flags, { [tagsCol.id]: 'requested', [nameCol.id]: 'requested' })
 
   // 11. Agent API supports flags on add-row, preserves flags on update-row, and supports set-flag
   const agentAdded = await agentMutateLaneTable(rootKv, {
@@ -9067,10 +9086,10 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
    table: 'contacts',
    rowId: agentAdded.row.id,
    column: 'name',
-   flag: 'incorrect',
+   flag: 'requested',
   })
   assert.equal(agentFlagged.ok, true)
-  assert.deepEqual(agentFlagged.row.flags, { [nameCol.id]: 'incorrect' })
+  assert.deepEqual(agentFlagged.row.flags, { [nameCol.id]: 'requested' })
 
   const agentCleared = await agentMutateLaneTable(rootKv, {
    laneId: rLane.id,
@@ -9096,7 +9115,7 @@ test('Data tab Cell menu & cell flags: input-matched square top-right button, bl
   const fetched = await agentGetLane(rootKv, { laneId: rLane.id })
   const fetchedContacts = fetched.lane.tables.find(t => t.name === 'contacts')
   const row0Named = fetchedContacts.namedRows.find(nr => nr._rowId === rContacts.rows[0].id)
-  assert.deepEqual(row0Named._flags, { name: 'incorrect', tags: 'unknown' })
+  assert.deepEqual(row0Named._flags, { name: 'requested', tags: 'requested' })
  }
  finally {
   globalThis.fetch = origFetch

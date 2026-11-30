@@ -346,7 +346,7 @@ Usage:
   ./cc import-table <laneIdOrTitle> <sourceLaneIdOrTitle> <sourceTableNameOrId> [--mode read-only|read-write] [--as <localName>] [--session <idOrName>]
   ./cc add-row <laneIdOrTitle> <tableNameOrId> <jsonValues> [--flags <jsonFlags>] [--session <idOrName>]
   ./cc update-row <laneIdOrTitle> <tableNameOrId> <rowId> <jsonValues> [--flags <jsonFlags>] [--session <idOrName>]
-  ./cc set-flag <laneIdOrTitle> <tableNameOrId> <rowId> <columnNameOrId> <unknown|incorrect|none> [--session <idOrName>]
+  ./cc set-flag <laneIdOrTitle> <tableNameOrId> <rowId> <columnNameOrId> <unknown|incorrect|requested|none> [--session <idOrName>]
   ./cc delete-row <laneIdOrTitle> <tableNameOrId> <rowId> [--session <idOrName>]
   ./cc deployments [--ping] [--session <idOrName>]
   ./cc network [list]
