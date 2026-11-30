@@ -358,7 +358,7 @@
  [ match
   { $root-el (
    [ match
-    { $root-el.classList : !$root-el.classList.add cc-app-mode }
+    { $root-el.classList : !root-el.classList.add cc-app-mode }
     { true : ; set 'cc-app-mode' root-el.className }
    ]
   ) }

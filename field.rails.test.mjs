@@ -1629,6 +1629,52 @@ test('Top-rail wrench preferences dropdown: create seeded lane, pick existing la
   assert.equal(decItem.text, '72.5')
   assert.equal(intItem.text, '#42')
   assert.equal(txtItem.text, 'Status: ok')
+
+  // Explicit chip types: track keeps the existing formatter path, text chips render raw value and never fetch a URL
+  const trackItem = {
+   type: 'track',
+   title: 'Typed track',
+   url: 'https://data.nateferrero.com/beacon/note',
+   format: 'text',
+   prefix: 'Status: ',
+   text: 'pending',
+  }
+  const textItem = {
+   type: 'text',
+   title: 'Typed text',
+   url: 'https://must-not-be-fetched.invalid/note',
+   value: 'Hello from a text chip',
+   text: '',
+  }
+  rLaneControl.preferences.interface.rails.top.elements = [trackItem, textItem]
+  const typedFetchUrls = []
+  reloaded.mockWindow.fetch = async url => {
+   typedFetchUrls.push(url)
+   return { ok: true, text: async () => 'ok' }
+  }
+  await rLaneControl['sync-top-rail-chip'](textItem)
+  assert.deepEqual(typedFetchUrls, [])
+  assert.equal(textItem.text, 'Hello from a text chip')
+  assert.equal(textItem.type, 'text')
+
+  await rRails['set-top-elements'](rLaneControl.preferences.interface.rails.top.elements)
+  assert.equal(rRails['top-elements'][0].className, 'top-rail-chip')
+  assert.equal(rRails['top-elements'][1].className, 'top-rail-chip top-rail-chip--text')
+  assert.equal(rRails['top-elements'][1].textContent, 'Hello from a text chip')
+
+  await rRails['top-elements'][1].listeners.click({ stopPropagation() {} })
+  assert.equal(rRails['chip-menu-title-el'].textContent, 'Typed text')
+  assert.equal(rRails['chip-menu-synced-el'].textContent, 'Static text')
+  assert.equal(rRails['chip-sync-btn'].hidden, true)
+  assert.equal(rRails['chip-sync-btn'].textContent, 'Static text')
+  assert.deepEqual(typedFetchUrls, [])
+
+  await rRails['top-elements'][0].listeners.click({ stopPropagation() {} })
+  assert.equal(rRails['chip-sync-btn'].hidden, false)
+  assert.equal(rRails['chip-sync-btn'].textContent, 'Sync now')
+  await rLaneControl['sync-top-rail-chip'](trackItem)
+  assert.deepEqual(typedFetchUrls, ['https://data.nateferrero.com/beacon/note'])
+  assert.equal(trackItem.text, 'Status: ok')
  }
  finally {
   globalThis.fetch = origFetch

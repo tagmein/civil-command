@@ -1831,13 +1831,21 @@
    { $item (
     ; to chip-key !resolve-chip-key $item $rails.active-chip-index
     ; to is-syncing [ propertyIs true rails.syncing-chips $chip-key ]
-    ; set $is-syncing chip-sync-btn.disabled
-    ; set [ ternary $is-syncing 'Syncing…' 'Sync now' ] chip-sync-btn.textContent
-    ; set [ ternary $is-syncing 'top-rail-chip-menu-btn top-rail-chip-menu-btn--sync cc-btn-busy' 'top-rail-chip-menu-btn top-rail-chip-menu-btn--sync' ] chip-sync-btn.className
     ; to lookup-row [ match
      { $lane-control.get-top-rail-chip-row : !lane-control.get-top-rail-chip-row $item }
      { true : null }
     ]
+    ; to raw-type [ match
+     { $lookup-row.type : $lookup-row.type }
+     { $item.type : $item.type }
+     { $item.row.type : $item.row.type }
+     { true : track }
+    ]
+    ; to is-text [ propertyIs text raw-type ]
+    ; set $is-text chip-sync-btn.hidden
+    ; set [ ternary $is-text false $is-syncing ] chip-sync-btn.disabled
+    ; set [ ternary $is-text 'Static text' [ ternary $is-syncing 'Syncing…' 'Sync now' ] ] chip-sync-btn.textContent
+    ; set [ ternary $is-text 'top-rail-chip-menu-btn top-rail-chip-menu-btn--sync' [ ternary $is-syncing 'top-rail-chip-menu-btn top-rail-chip-menu-btn--sync cc-btn-busy' 'top-rail-chip-menu-btn top-rail-chip-menu-btn--sync' ] ] chip-sync-btn.className
     ; to raw-title [ match
      { $lookup-row.title : $lookup-row.title }
      { $item.title : $item.title }
@@ -1884,7 +1892,7 @@
      { $is-syncing : 'Syncing…' }
      { true : Never }
     ]
-    ; to synced-txt ; add 'Last synced: ' $synced-display
+    ; to synced-txt [ ternary $is-text 'Static text' [ ; add 'Last synced: ' $synced-display ] ]
     ; set $synced-txt chip-menu-synced-el.textContent
     ; set [ match { $ts-info.iso : $ts-info.iso } { true : $synced-display } ] chip-menu-synced-el.title
    ) }
@@ -2247,8 +2255,10 @@
       { [ propertyIs '' text-str ] : null }
       { true (
        ; to rail-id !compute-chip-rail-id $item $item-idx $chip-id-seen
+       ; to raw-chip-type [ match { $item.type : $item.type } { $item.row.type : $item.row.type } { true : track } ]
+       ; to chip-class [ ternary [ propertyIs text raw-chip-type ] 'top-rail-chip top-rail-chip--text' 'top-rail-chip' ]
        ; to span !document.createElement span
-       ; assign $span { className top-rail-chip } { textContent $text-str }
+       ; assign $span { className $chip-class } { textContent $text-str }
        [ match { $span.setAttribute : !span.setAttribute data-rail-id $rail-id } ]
        ; to bg-color [ match
         { $item.color : $item.color }

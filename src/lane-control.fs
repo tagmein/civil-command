@@ -7520,7 +7520,29 @@
    [ match
     { [ and { $item.onSync } { [ propertyIs false [ propertyIs true item.onSync.__ccSandboxedStub ] ] } ] : ; try ( !item.onSync $item ) : null }
    ]
+   ; to chip-type [ match
+    { $item.type.trim : !item.type.trim }
+    { $item.row.type.trim : !item.row.type.trim }
+    { true : track }
+   ]
+   ; to is-text-chip [ propertyIs text chip-type ]
+   ; to text-result [ match
+    { $is-text-chip (
+     ; to text-val [ match
+      { $item.value.trim : !item.value.trim }
+      { $item.row.value.trim : !item.row.value.trim }
+      { true : '' }
+     ]
+     ; set $text-val item.text
+     [ match
+      { $rails.set-top-elements : !rails.set-top-elements $scope.preferences.interface.rails.top.elements }
+     ]
+     ; object { ok true } { type text } { row [ match { $item.row : $item.row } { true : $item } ] }
+    ) }
+    { true : null }
+   ]
    ; to target-url [ match
+    { $is-text-chip : '' }
     { $item.url.trim : !item.url.trim }
     { $item.row.url.trim : !item.row.url.trim }
     { true : '' }
@@ -7534,7 +7556,7 @@
     { true : '' }
    ]
    [ match
-    { [ and $lookup.found $lookup.row $lookup.fetchedCol ] (
+    { [ and { propertyIs false is-text-chip } $lookup.found $lookup.row $lookup.fetchedCol ] (
      ; to lookup.row.values $lookup.fetchedCol.id ''
      [ match
       { $saveTableSchemaAndRows : !saveTableSchemaAndRows $data $lookup.prefData $lookup.prefId $lookup.table }
@@ -7544,7 +7566,7 @@
      ]
     ) }
    ]
-   !scope.run-preferences-lane-now
+   ; condition { propertyIs false is-text-chip } : !scope.run-preferences-lane-now
    ; to after-lookup !scope.find-preferences-chip-row $item
    ; to after-fetched [ match
     { [ and $after-lookup.found $after-lookup.row $after-lookup.fetchedCol ] (
@@ -7702,8 +7724,8 @@
      ]
     ) }
    ]
-   ; to row-data !scope.get-top-rail-chip-row $item
-   ; object { ok true } { row $row-data }
+   ; to row-data [ match { $is-text-chip : [ match { $text-result.row : $text-result.row } { true : $item } ] } { true : !scope.get-top-rail-chip-row $item } ]
+   ; object { ok true } { type $chip-type } { row $row-data }
   ) }
  ]
 )

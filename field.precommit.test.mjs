@@ -656,6 +656,13 @@ async function createAppIntegrationHarness() {
   }
   mockDocument.documentElement.ownerDocument = mockDocument
   mockDocument.body.ownerDocument = mockDocument
+  const rootClasses = new Set()
+  mockDocument.documentElement.classList = {
+    add(...names) {
+      for (const name of names) rootClasses.add(String(name))
+      mockDocument.documentElement.className = [...rootClasses].join(' ')
+    },
+  }
 
   const mockConsole = {
    log: (...args) => consoleLogs.push(args),
